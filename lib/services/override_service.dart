@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/album.dart';
 import '../models/track.dart';
 import '../models/track_override.dart';
 import 'local_file_store.dart';
@@ -18,29 +20,37 @@ typedef ResolvedTrackSource = ({
   String sourceLabel,
 });
 
-/// Manages user-configured track overrides (local audio files, direct URLs,
-/// alternate Yandex track IDs, and an optional external JSON/template catalog)
-/// so older/original versions of re-uploaded tracks can replace the stream.
+/// Manages user-configured track overrides and the remote uncensored catalog
+/// (`FckCensorData` `list_v2.json` or custom JSON/template URLs) for audio,
+/// track metadata (titles/artists/covers), and restored album tracklists.
 class OverrideService extends ChangeNotifier {
   OverrideService({http.Client? httpClient})
       : _client = httpClient ?? http.Client();
+
+  static const String defaultCatalogUrl =
+      'https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/list_v2.json';
 
   static const String _overridesKey = 'track_overrides_v1';
   static const String _masterEnabledKey = 'override_master_enabled';
   static const String _catalogEnabledKey = 'remote_catalog_enabled';
   static const String _catalogUrlKey = 'remote_catalog_url';
+  static const String _catalogCacheKey = 'remote_catalog_cache_v1';
 
   final http.Client _client;
   SharedPreferences? _prefs;
 
   final Map<String, TrackOverride> _manualOverrides = {};
   final Map<String, String> _remoteCatalogMap = {};
+  final Map<String, TrackMetadataOverride> _trackMetadataOverrides = {};
+  final Map<String, AlbumMetadataOverride> _albumMetadataOverrides = {};
 
   bool _masterEnabled = true;
-  bool _remoteCatalogEnabled = false;
-  String _remoteCatalogUrl = '';
+  bool _remoteCatalogEnabled = true;
+  String _remoteCatalogUrl = defaultCatalogUrl;
   String? _catalogStatusError;
   int _catalogEntryCount = 0;
+  int _catalogMetaTrackCount = 0;
+  int _catalogAlbumCount = 0;
   bool _isRefreshingCatalog = false;
 
   bool get masterEnabled => _masterEnabled;
@@ -48,6 +58,8 @@ class OverrideService extends ChangeNotifier {
   String get remoteCatalogUrl => _remoteCatalogUrl;
   String? get catalogStatusError => _catalogStatusError;
   int get catalogEntryCount => _catalogEntryCount;
+  int get catalogMetaTrackCount => _catalogMetaTrackCount;
+  int get catalogAlbumCount => _catalogAlbumCount;
   bool get isRefreshingCatalog => _isRefreshingCatalog;
 
   List<TrackOverride> get allManualOverrides =>
@@ -57,11 +69,25 @@ class OverrideService extends ChangeNotifier {
       _remoteCatalogEnabled &&
       _remoteCatalogUrl.trim().contains('{trackId}');
 
+  bool get _isDefaultFckCensorCatalog =>
+      _remoteCatalogUrl.trim().contains('FckCensorData');
+
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     _masterEnabled = _prefs?.getBool(_masterEnabledKey) ?? true;
-    _remoteCatalogEnabled = _prefs?.getBool(_catalogEnabledKey) ?? false;
-    _remoteCatalogUrl = _prefs?.getString(_catalogUrlKey) ?? '';
+
+    final savedUrl = _prefs?.getString(_catalogUrlKey);
+    final savedEnabled = _prefs?.getBool(_catalogEnabledKey);
+
+    if (savedUrl == null || (savedUrl.trim().isEmpty && savedEnabled != true)) {
+      _remoteCatalogEnabled = true;
+      _remoteCatalogUrl = defaultCatalogUrl;
+      await _prefs?.setBool(_catalogEnabledKey, true);
+      await _prefs?.setString(_catalogUrlKey, defaultCatalogUrl);
+    } else {
+      _remoteCatalogEnabled = savedEnabled ?? true;
+      _remoteCatalogUrl = savedUrl;
+    }
 
     final rawJson = _prefs?.getString(_overridesKey);
     if (rawJson != null && rawJson.isNotEmpty) {
@@ -85,7 +111,15 @@ class OverrideService extends ChangeNotifier {
     if (_remoteCatalogEnabled &&
         _remoteCatalogUrl.trim().isNotEmpty &&
         !_usesUrlTemplate) {
-      await refreshRemoteCatalog();
+      final cachedCatalog = _prefs?.getString(_catalogCacheKey);
+      if (cachedCatalog != null && cachedCatalog.isNotEmpty) {
+        try {
+          parseCatalogPayload(jsonDecode(cachedCatalog));
+        } catch (_) {
+          // Ignore corrupt cached catalog; live refresh will overwrite it.
+        }
+      }
+      unawaited(refreshRemoteCatalog());
     }
     notifyListeners();
   }
@@ -99,10 +133,53 @@ class OverrideService extends ChangeNotifier {
   bool hasAnyAvailableOverride(String trackId) {
     final manual = _manualOverrides[trackId];
     if (manual != null && manual.enabled) return true;
-    if (_remoteCatalogEnabled && _remoteCatalogMap.containsKey(trackId)) {
-      return true;
+    if (_remoteCatalogEnabled) {
+      if (_remoteCatalogMap.containsKey(trackId)) return true;
+      if (_trackMetadataOverrides.containsKey(trackId)) return true;
     }
     return false;
+  }
+
+  /// Applies catalog metadata overrides (uncensored title, artists, cover)
+  /// to [track] when overrides are active.
+  Track applyTrackMetadata(Track track) {
+    if (!_masterEnabled || !_remoteCatalogEnabled) return track;
+    final meta = _trackMetadataOverrides[track.id];
+    final hasAudio = _remoteCatalogMap.containsKey(track.id);
+    if (meta == null && !hasAudio) return track;
+
+    return track.copyWith(
+      title: meta?.title,
+      version: meta?.version,
+      artists: (meta?.artists != null && meta!.artists!.isNotEmpty)
+          ? meta.artists
+          : null,
+      coverUri: meta?.coverUri,
+      durationMs: meta?.durationMs,
+      available: hasAudio ? true : track.available,
+    );
+  }
+
+  /// Applies catalog metadata overrides (uncensored title, artists, cover)
+  /// to [album] when overrides are active.
+  Album applyAlbumMetadata(Album album) {
+    if (!_masterEnabled || !_remoteCatalogEnabled) return album;
+    final meta = _albumMetadataOverrides[album.id];
+    if (meta == null) return album;
+
+    return album.copyWith(
+      title: meta.title,
+      artists: (meta.artists != null && meta.artists!.isNotEmpty)
+          ? meta.artists
+          : null,
+      coverUri: meta.coverUri,
+    );
+  }
+
+  /// Returns restored track-ID discs for [albumId] if present in the catalog.
+  List<List<String>>? getAlbumRestoredVolumes(String albumId) {
+    if (!_masterEnabled || !_remoteCatalogEnabled) return null;
+    return _albumMetadataOverrides[albumId]?.volumes;
   }
 
   Future<void> toggleMasterEnabled(bool value) async {
@@ -119,7 +196,6 @@ class OverrideService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Picks an audio file from the iOS Files app / device storage and stores it.
   Future<TrackOverride?> pickLocalFileForTrack(Track track) async {
     final PlatformFile? picked = await FilePicker.pickFile(
       type: FileType.custom,
@@ -207,6 +283,10 @@ class OverrideService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> resetCatalogToDefault() {
+    return updateRemoteCatalog(enabled: true, url: defaultCatalogUrl);
+  }
+
   Future<void> updateRemoteCatalog({
     required bool enabled,
     required String url,
@@ -218,16 +298,12 @@ class OverrideService extends ChangeNotifier {
 
     if (_remoteCatalogEnabled && _remoteCatalogUrl.isNotEmpty) {
       if (_usesUrlTemplate) {
-        _remoteCatalogMap.clear();
-        _catalogStatusError = null;
-        _catalogEntryCount = 0;
+        _clearCatalogMaps();
       } else {
         await refreshRemoteCatalog();
       }
     } else {
-      _remoteCatalogMap.clear();
-      _catalogStatusError = null;
-      _catalogEntryCount = 0;
+      _clearCatalogMaps();
     }
     notifyListeners();
   }
@@ -247,38 +323,14 @@ class OverrideService extends ChangeNotifier {
     try {
       final response = await _client
           .get(maybeProxyUri(Uri.parse(url)))
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('HTTP ${response.statusCode}');
       }
 
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      final parsedMap = <String, String>{};
-
-      if (decoded is Map<String, dynamic>) {
-        final dynamic tracksNode = decoded['tracks'] is Map<String, dynamic>
-            ? decoded['tracks']
-            : decoded;
-        if (tracksNode is Map<String, dynamic>) {
-          for (final entry in tracksNode.entries) {
-            final value = entry.value;
-            if (value is String && value.trim().isNotEmpty) {
-              parsedMap[entry.key] = value.trim();
-            } else if (value is Map<String, dynamic> &&
-                value['url'] is String) {
-              final entryUrl = (value['url'] as String).trim();
-              if (entryUrl.isNotEmpty) {
-                parsedMap[entry.key] = entryUrl;
-              }
-            }
-          }
-        }
-      }
-
-      _remoteCatalogMap
-        ..clear()
-        ..addAll(parsedMap);
-      _catalogEntryCount = _remoteCatalogMap.length;
+      final bodyText = utf8.decode(response.bodyBytes);
+      parseCatalogPayload(jsonDecode(bodyText));
+      await _prefs?.setString(_catalogCacheKey, bodyText);
     } catch (e) {
       _catalogStatusError = 'Не удалось загрузить каталог: $e';
     } finally {
@@ -287,8 +339,220 @@ class OverrideService extends ChangeNotifier {
     }
   }
 
-  /// Resolves the playback source for [trackId].
-  /// Returns standard Yandex Music fallback when overrides are disabled or absent.
+  @visibleForTesting
+  void parseCatalogPayload(dynamic decoded) {
+    _clearCatalogMaps();
+
+    if (decoded is Map<String, dynamic> &&
+        decoded['sources'] is List<dynamic>) {
+      _parseFckCensorV2Sources(decoded['sources'] as List<dynamic>);
+    } else if (decoded is Map<String, dynamic>) {
+      final dynamic tracksNode = decoded['tracks'] is Map<String, dynamic>
+          ? decoded['tracks']
+          : decoded;
+      if (tracksNode is Map<String, dynamic>) {
+        for (final entry in tracksNode.entries) {
+          final value = entry.value;
+          if (value is String && value.trim().isNotEmpty) {
+            _remoteCatalogMap[entry.key] = _ensureHttps(value.trim());
+          } else if (value is Map<String, dynamic> && value['url'] is String) {
+            final entryUrl = (value['url'] as String).trim();
+            if (entryUrl.isNotEmpty) {
+              _remoteCatalogMap[entry.key] = _ensureHttps(entryUrl);
+            }
+          }
+        }
+      }
+    }
+
+    _catalogEntryCount = _remoteCatalogMap.length;
+    _catalogMetaTrackCount = _trackMetadataOverrides.length;
+    _catalogAlbumCount = _albumMetadataOverrides.length;
+  }
+
+  void _parseFckCensorV2Sources(List<dynamic> sources) {
+    for (final rawSource in sources) {
+      if (rawSource is! Map<String, dynamic>) continue;
+
+      final tracksMap = rawSource['tracks'];
+      if (tracksMap is Map<String, dynamic>) {
+        for (final entry in tracksMap.entries) {
+          if (entry.value is Map<String, dynamic>) {
+            final meta = _parseTrackMeta(entry.value as Map<String, dynamic>);
+            final existing = _trackMetadataOverrides[entry.key];
+            _trackMetadataOverrides[entry.key] =
+                existing != null ? existing.mergeWith(meta) : meta;
+          }
+        }
+      }
+
+      final albumsMap = rawSource['albums'];
+      if (albumsMap is Map<String, dynamic>) {
+        for (final entry in albumsMap.entries) {
+          if (entry.value is Map<String, dynamic> &&
+              !_albumMetadataOverrides.containsKey(entry.key)) {
+            _albumMetadataOverrides[entry.key] =
+                _parseAlbumMeta(entry.value as Map<String, dynamic>);
+          }
+        }
+      }
+
+      final storages = rawSource['tracksStorages'];
+      if (storages is List<dynamic>) {
+        for (final rawStorage in storages) {
+          if (rawStorage is! Map<String, dynamic>) continue;
+          final rawTemplate = (rawStorage['urlTemplate'] as String?)?.trim();
+          final template = rawTemplate != null && rawTemplate.isNotEmpty
+              ? _ensureHttps(rawTemplate)
+              : null;
+
+          final trackIds = rawStorage['trackIds'];
+          if (trackIds is List<dynamic>) {
+            for (final item in trackIds) {
+              String? trackId;
+              int? durationMs;
+              if (item is int || item is String) {
+                trackId = '$item';
+              } else if (item is Map<String, dynamic> && item['id'] != null) {
+                trackId = '${item['id']}';
+                final rawDur = item['durationMs'];
+                durationMs =
+                    rawDur is int ? rawDur : int.tryParse('$rawDur');
+              }
+
+              if (trackId == null || trackId.isEmpty) continue;
+              if (template != null) {
+                _remoteCatalogMap.putIfAbsent(
+                  trackId,
+                  () => template.replaceAll('%%', trackId!),
+                );
+              }
+              if (durationMs != null) {
+                final durMeta = TrackMetadataOverride(durationMs: durationMs);
+                final existing = _trackMetadataOverrides[trackId];
+                _trackMetadataOverrides[trackId] =
+                    existing != null ? existing.mergeWith(durMeta) : durMeta;
+              }
+            }
+          }
+
+          final storageTracks = rawStorage['tracks'];
+          if (storageTracks is Map<String, dynamic>) {
+            for (final entry in storageTracks.entries) {
+              final trackId = entry.key;
+              final val = entry.value;
+              String? rawUrl;
+              int? durationMs;
+
+              if (val is String || val is int) {
+                rawUrl = '$val'.trim();
+              } else if (val is Map<String, dynamic>) {
+                if (val['url'] != null) {
+                  rawUrl = '${val['url']}'.trim();
+                }
+                final rawDur = val['durationMs'];
+                durationMs =
+                    rawDur is int ? rawDur : int.tryParse('$rawDur');
+              }
+
+              if (rawUrl != null && rawUrl.isNotEmpty) {
+                final resolved = (!rawUrl.contains('://') && template != null)
+                    ? template.replaceAll('%%', rawUrl)
+                    : _ensureHttps(rawUrl);
+                _remoteCatalogMap.putIfAbsent(trackId, () => resolved);
+              }
+
+              if (durationMs != null) {
+                final durMeta = TrackMetadataOverride(durationMs: durationMs);
+                final existing = _trackMetadataOverrides[trackId];
+                _trackMetadataOverrides[trackId] =
+                    existing != null ? existing.mergeWith(durMeta) : durMeta;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  TrackMetadataOverride _parseTrackMeta(Map<String, dynamic> json) {
+    final artists = _extractArtistNames(json['artists']);
+    final rawDur = json['durationMs'];
+    final durationMs =
+        rawDur is int ? rawDur : (rawDur != null ? int.tryParse('$rawDur') : null);
+    return TrackMetadataOverride(
+      title: (json['title'] as String?)?.trim(),
+      version: (json['version'] as String?)?.trim(),
+      artists: artists.isNotEmpty ? artists : null,
+      coverUri: (json['coverUri'] as String?)?.trim(),
+      durationMs: durationMs,
+    );
+  }
+
+  AlbumMetadataOverride _parseAlbumMeta(Map<String, dynamic> json) {
+    final artists = _extractArtistNames(json['artists']);
+    List<List<String>>? volumes;
+    final rawVolumes = json['volumes'];
+    if (rawVolumes is List<dynamic>) {
+      final parsedDiscs = <List<String>>[];
+      for (final rawDisc in rawVolumes) {
+        if (rawDisc is List<dynamic>) {
+          final discIds = <String>[];
+          for (final item in rawDisc) {
+            if (item is int || item is String) {
+              discIds.add('$item');
+            } else if (item is Map<String, dynamic> && item['id'] != null) {
+              discIds.add('${item['id']}');
+            }
+          }
+          if (discIds.isNotEmpty) {
+            parsedDiscs.add(discIds);
+          }
+        }
+      }
+      if (parsedDiscs.isNotEmpty) {
+        volumes = parsedDiscs;
+      }
+    }
+
+    return AlbumMetadataOverride(
+      title: (json['title'] as String?)?.trim(),
+      artists: artists.isNotEmpty ? artists : null,
+      coverUri: (json['coverUri'] as String?)?.trim(),
+      volumes: volumes,
+    );
+  }
+
+  List<String> _extractArtistNames(dynamic rawArtists) {
+    if (rawArtists is! List<dynamic>) return const [];
+    final names = <String>[];
+    for (final item in rawArtists) {
+      if (item is Map<String, dynamic>) {
+        final name = (item['name'] as String?)?.trim();
+        if (name != null && name.isNotEmpty) names.add(name);
+      } else if (item is String && item.trim().isNotEmpty) {
+        names.add(item.trim());
+      }
+    }
+    return names;
+  }
+
+  void _clearCatalogMaps() {
+    _remoteCatalogMap.clear();
+    _trackMetadataOverrides.clear();
+    _albumMetadataOverrides.clear();
+    _catalogEntryCount = 0;
+    _catalogMetaTrackCount = 0;
+    _catalogAlbumCount = 0;
+  }
+
+  String _ensureHttps(String url) {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return url;
+    }
+    return 'https://$url';
+  }
+
   Future<ResolvedTrackSource> resolveOverride(
     String trackId, {
     bool forceOriginalYandex = false,
@@ -351,7 +615,9 @@ class OverrideService extends ChangeNotifier {
             filePath: null,
             altYandexTrackId: null,
             isOverridden: true,
-            sourceLabel: 'Внешний каталог',
+            sourceLabel: _isDefaultFckCensorCatalog
+                ? 'Без цензуры (FckCensorData)'
+                : 'Внешний каталог',
           );
         }
       }

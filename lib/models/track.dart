@@ -37,6 +37,32 @@ class Track {
 
   Duration get duration => Duration(milliseconds: durationMs);
 
+  Track copyWith({
+    String? id,
+    String? albumId,
+    String? title,
+    String? version,
+    List<String>? artists,
+    String? albumTitle,
+    String? coverUri,
+    int? durationMs,
+    bool? explicit,
+    bool? available,
+  }) {
+    return Track(
+      id: id ?? this.id,
+      albumId: albumId ?? this.albumId,
+      title: title ?? this.title,
+      version: version ?? this.version,
+      artists: artists ?? this.artists,
+      albumTitle: albumTitle ?? this.albumTitle,
+      coverUri: coverUri ?? this.coverUri,
+      durationMs: durationMs ?? this.durationMs,
+      explicit: explicit ?? this.explicit,
+      available: available ?? this.available,
+    );
+  }
+
   String? coverUrl({int size = 400}) {
     final uri = coverUri?.trim();
     if (uri == null || uri.isEmpty) return null;

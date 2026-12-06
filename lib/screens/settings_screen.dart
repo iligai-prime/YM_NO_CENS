@@ -192,8 +192,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             child: overrides.isRefreshingCatalog
                                 ? const CupertinoActivityIndicator()
-                                : const Text('Сохранить и обновить'),
+                                : const Text('Обновить'),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: overrides.isRefreshingCatalog
+                              ? null
+                              : () async {
+                                  _catalogUrlController.text =
+                                      OverrideService.defaultCatalogUrl;
+                                  await overrides.resetCatalogToDefault();
+                                },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppleMusicColors.surfaceElevated,
+                            foregroundColor: AppleMusicColors.overrideAccent,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: const Text('FckCensorData'),
                         ),
                       ],
                     ),
@@ -207,10 +225,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ] else if (overrides.remoteCatalogEnabled &&
-                        overrides.catalogEntryCount > 0) ...[
+                        (overrides.catalogEntryCount > 0 ||
+                            overrides.catalogMetaTrackCount > 0 ||
+                            overrides.catalogAlbumCount > 0)) ...[
                       const SizedBox(height: 8),
                       Text(
-                        'Загружено треков из каталога: ${overrides.catalogEntryCount}',
+                        'Аудио: ${overrides.catalogEntryCount} • Метаданные: ${overrides.catalogMetaTrackCount} • Альбомы: ${overrides.catalogAlbumCount}',
                         style: const TextStyle(
                           color: AppleMusicColors.overrideAccent,
                           fontSize: 12.5,

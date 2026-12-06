@@ -1,7 +1,9 @@
 import 'package:flutter/cupertino.dart';
+import 'package:provider/provider.dart';
 
 import '../models/album.dart';
 import '../screens/album_detail_screen.dart';
+import '../services/override_service.dart';
 import '../theme/apple_music_theme.dart';
 import 'artwork_image.dart';
 
@@ -16,6 +18,7 @@ class AlbumGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final overrides = context.watch<OverrideService>();
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       sliver: SliverGrid(
@@ -27,7 +30,7 @@ class AlbumGrid extends StatelessWidget {
         ),
         delegate: SliverChildBuilderDelegate(
           (context, index) {
-            final album = albums[index];
+            final album = overrides.applyAlbumMetadata(albums[index]);
             final subtitle = album.year != null
                 ? '${album.artistNames} • ${album.year}'
                 : album.artistNames;

@@ -205,14 +205,20 @@ class YandexMusicApi {
         if (orderedIds.length >= limit) break;
       }
     }
-    if (orderedIds.isEmpty) return [];
+    return getTracksByIds(orderedIds);
+  }
+
+  /// Batch-fetches track metadata for a list of track IDs (`id` or `id:albumId`)
+  /// in chunks of 50, preserving the requested order.
+  Future<List<Track>> getTracksByIds(List<String> trackIds) async {
+    if (trackIds.isEmpty) return [];
 
     final tracksById = <String, Track>{};
     const chunkSize = 50;
-    for (var i = 0; i < orderedIds.length; i += chunkSize) {
-      final chunk = orderedIds.sublist(
+    for (var i = 0; i < trackIds.length; i += chunkSize) {
+      final chunk = trackIds.sublist(
         i,
-        i + chunkSize > orderedIds.length ? orderedIds.length : i + chunkSize,
+        i + chunkSize > trackIds.length ? trackIds.length : i + chunkSize,
       );
       final metaResult = await _postForm(
         '/tracks',
@@ -229,7 +235,7 @@ class YandexMusicApi {
     }
 
     final ordered = <Track>[];
-    for (final fullId in orderedIds) {
+    for (final fullId in trackIds) {
       final baseId = fullId.split(':').first;
       final track = tracksById[baseId];
       if (track != null) {

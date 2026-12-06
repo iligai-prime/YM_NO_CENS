@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'web_proxy_helper.dart';
+
 final Map<String, Uri> _sessionAudioCache = {};
 
 Future<String> saveOverrideAudio({
@@ -26,6 +28,20 @@ Future<({String? filePath, Uri? webUri})> resolveLocalOverrideLocation(
 
 Future<void> deleteLocalOverride(String storedValue) async {
   _sessionAudioCache.remove(storedValue);
+}
+
+Future<({String? filePath, Uri? webUri})> prepareRemoteAudioForPlayback({
+  required String trackId,
+  required Uri uri,
+}) async {
+  final lowerPath = uri.path.toLowerCase();
+  const knownExts = ['.mp3', '.m4a', '.aac', '.wav', '.flac'];
+  if (knownExts.any(lowerPath.endsWith)) {
+    return (filePath: null, webUri: uri);
+  }
+  // Route extensionless raw audio files through local_proxy.dart so Chrome gets
+  // an explicit audio Content-Type and Range seeking support.
+  return (filePath: null, webUri: maybeProxyUri(uri));
 }
 
 String _mimeForExtension(String ext) {

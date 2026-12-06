@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/track.dart';
 import 'audio_handler.dart';
+import 'local_file_store.dart';
 import 'override_service.dart';
 import 'yandex_music_api.dart';
 
@@ -323,13 +324,17 @@ class PlayerController extends ChangeNotifier {
       _isCurrentTrackOverridden = resolved.isOverridden;
       _currentSourceLabel = resolved.sourceLabel;
 
-      final coverUrlStr = track.coverUrl(size: 600);
+      final displayTrack = _forceYandexForCurrent
+          ? track
+          : overrideService.applyTrackMetadata(track);
+
+      final coverUrlStr = displayTrack.coverUrl(size: 600);
       final mediaItem = MediaItem(
         id: track.id,
-        title: track.displayTitle,
-        artist: track.artistNames,
-        album: track.albumTitle ?? '',
-        duration: track.duration,
+        title: displayTrack.displayTitle,
+        artist: displayTrack.artistNames,
+        album: displayTrack.albumTitle ?? '',
+        duration: displayTrack.duration,
         artUri: coverUrlStr != null ? Uri.tryParse(coverUrlStr) : null,
       );
 
@@ -340,11 +345,23 @@ class PlayerController extends ChangeNotifier {
           initialPosition: initialPosition,
         );
       } else if (resolved.uri != null) {
-        await audioHandler.playUri(
-          resolved.uri!,
-          mediaItem,
-          initialPosition: initialPosition,
+        final prepared = await prepareRemoteAudioForPlayback(
+          trackId: track.id,
+          uri: resolved.uri!,
         );
+        if (prepared.filePath != null) {
+          await audioHandler.playFile(
+            prepared.filePath!,
+            mediaItem,
+            initialPosition: initialPosition,
+          );
+        } else if (prepared.webUri != null) {
+          await audioHandler.playUri(
+            prepared.webUri!,
+            mediaItem,
+            initialPosition: initialPosition,
+          );
+        }
       } else {
         final targetTrackId = resolved.altYandexTrackId ?? track.id;
         final streamUri = await api.getDirectStreamUrl(targetTrackId);

@@ -74,3 +74,45 @@ class TrackOverride {
     );
   }
 }
+
+/// Catalog metadata override for a track (uncensored title, artists, cover, duration).
+class TrackMetadataOverride {
+  const TrackMetadataOverride({
+    this.title,
+    this.version,
+    this.artists,
+    this.coverUri,
+    this.durationMs,
+  });
+
+  final String? title;
+  final String? version;
+  final List<String>? artists;
+  final String? coverUri;
+  final int? durationMs;
+
+  TrackMetadataOverride mergeWith(TrackMetadataOverride other) {
+    return TrackMetadataOverride(
+      title: title ?? other.title,
+      version: version ?? other.version,
+      artists: (artists != null && artists!.isNotEmpty) ? artists : other.artists,
+      coverUri: coverUri ?? other.coverUri,
+      durationMs: durationMs ?? other.durationMs,
+    );
+  }
+}
+
+/// Catalog metadata & restored tracklist override for an album.
+class AlbumMetadataOverride {
+  const AlbumMetadataOverride({
+    this.title,
+    this.artists,
+    this.coverUri,
+    this.volumes,
+  });
+
+  final String? title;
+  final List<String>? artists;
+  final String? coverUri;
+  final List<List<String>>? volumes;
+}

@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wave_player/models/album.dart';
 import 'package:wave_player/models/track.dart';
 import 'package:wave_player/models/track_override.dart';
+import 'package:wave_player/services/override_service.dart';
 
 void main() {
   test('Track.fromJson formats cover URL, displayTitle, and fullId', () {
@@ -94,5 +97,77 @@ void main() {
       track.coverUrl(size: 200),
       'https://avatars.yandex.net/get-music-content/9/8/200x200',
     );
+  });
+
+  test('OverrideService parses FckCensorData list_v2.json and applies metadata',
+      () async {
+    final service = OverrideService();
+    const sampleJson = '''
+    {
+      "sources": [
+        {
+          "tracks": {
+            "142977153": {
+              "title": "natura",
+              "artists": [{"id": 1, "name": "тёмный принц"}],
+              "coverUri": "t2.genius.com/unsafe/%%/image.png"
+            }
+          },
+          "albums": {
+            "24720439": {
+              "coverUri": "avatars.yandex.net/get-music-content/1/2/%%",
+              "volumes": [[{"id": 110945082}, {"id": 142464338}]]
+            }
+          },
+          "tracksStorages": [
+            {
+              "urlTemplate": "raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/tracks/%%",
+              "trackIds": [
+                {"id": 142977153, "durationMs": 145063},
+                63607797
+              ],
+              "tracks": {
+                "149360077": 149665384
+              }
+            }
+          ]
+        }
+      ]
+    }
+    ''';
+
+    service.parseCatalogPayload(jsonDecode(sampleJson));
+
+    expect(service.catalogEntryCount, 3);
+    expect(service.catalogMetaTrackCount, 1);
+    expect(service.catalogAlbumCount, 1);
+    expect(service.hasAnyAvailableOverride('142977153'), isTrue);
+    expect(service.hasAnyAvailableOverride('149360077'), isTrue);
+
+    final rawTrack = Track(
+      id: '142977153',
+      title: 'Censored Title',
+      artists: const ['Unknown'],
+      durationMs: 100000,
+    );
+    final updatedTrack = service.applyTrackMetadata(rawTrack);
+    expect(updatedTrack.title, 'natura');
+    expect(updatedTrack.artistNames, 'тёмный принц');
+    expect(updatedTrack.durationMs, 145063);
+    expect(
+      updatedTrack.coverUrl(size: 400),
+      'https://t2.genius.com/unsafe/400x400/image.png',
+    );
+
+    final resolved = await service.resolveOverride('149360077');
+    expect(resolved.isOverridden, isTrue);
+    expect(
+      resolved.uri.toString(),
+      'https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/tracks/149665384',
+    );
+
+    final volumes = service.getAlbumRestoredVolumes('24720439');
+    expect(volumes, isNotNull);
+    expect(volumes!.first, ['110945082', '142464338']);
   });
 }

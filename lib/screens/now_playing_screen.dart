@@ -37,14 +37,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   Widget build(BuildContext context) {
     final player = context.watch<PlayerController>();
     final overrides = context.watch<OverrideService>();
-    final track = player.currentTrack;
+    final rawTrack = player.currentTrack;
 
-    if (track == null) {
+    if (rawTrack == null) {
       return const Scaffold(
         backgroundColor: AppleMusicColors.background,
         body: Center(child: CupertinoActivityIndicator()),
       );
     }
+
+    final track = player.forceYandexForCurrent
+        ? rawTrack
+        : overrides.applyTrackMetadata(rawTrack);
 
     final coverUrl = track.coverUrl(size: 800);
     final totalMs = player.duration.inMilliseconds.clamp(1, 36000000);

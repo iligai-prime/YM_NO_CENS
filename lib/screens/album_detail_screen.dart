@@ -53,14 +53,72 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
     try {
       final api = context.read<YandexMusicApi>();
+      final overrides = context.read<OverrideService>();
       final uid = context.read<AuthController>().account?.uid;
 
       final detailsFuture = api.getAlbumWithTracks(widget.albumId);
       final likedIdsFuture =
           uid != null ? api.getLikedAlbumIds(uid) : Future.value(<String>{});
 
-      final details = await detailsFuture;
+      var details = await detailsFuture;
       final likedIds = await likedIdsFuture;
+
+      final restoredVolumes =
+          overrides.getAlbumRestoredVolumes(widget.albumId);
+      if (restoredVolumes != null && restoredVolumes.isNotEmpty) {
+        final byId = <String, Track>{
+          for (final t in details.allTracks) t.id: t,
+        };
+        final missingIds = restoredVolumes
+            .expand((disc) => disc)
+            .where((id) => !byId.containsKey(id))
+            .toSet()
+            .toList();
+
+        if (missingIds.isNotEmpty) {
+          try {
+            final fetched = await api.getTracksByIds(missingIds);
+            for (final t in fetched) {
+              byId[t.id] = t.copyWith(
+                albumId: t.albumId ?? details.album.id,
+                albumTitle: t.albumTitle ?? details.album.title,
+                coverUri: t.coverUri ?? details.album.coverUri,
+              );
+            }
+          } catch (_) {
+            // Keep partial album if batch lookup fails.
+          }
+        }
+
+        final mergedVolumes = <List<Track>>[];
+        for (final discIds in restoredVolumes) {
+          final discTracks = <Track>[];
+          for (final id in discIds) {
+            final found = byId[id];
+            if (found != null) {
+              discTracks.add(found);
+            } else {
+              discTracks.add(
+                Track(
+                  id: id,
+                  albumId: details.album.id,
+                  title: 'Трек $id',
+                  artists: details.album.artists,
+                  albumTitle: details.album.title,
+                  coverUri: details.album.coverUri,
+                  durationMs: 0,
+                ),
+              );
+            }
+          }
+          if (discTracks.isNotEmpty) {
+            mergedVolumes.add(discTracks);
+          }
+        }
+        if (mergedVolumes.isNotEmpty) {
+          details = AlbumDetails(album: details.album, volumes: mergedVolumes);
+        }
+      }
 
       if (!mounted) return;
       setState(() {
@@ -110,7 +168,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     final player = context.watch<PlayerController>();
     final overrides = context.watch<OverrideService>();
 
-    final album = _details?.album ?? widget.initialAlbum;
+    final rawAlbum = _details?.album ?? widget.initialAlbum;
+    final album =
+        rawAlbum != null ? overrides.applyAlbumMetadata(rawAlbum) : null;
     final title =
         album?.displayTitle ?? widget.initialTitle ?? 'Альбом';
     final artist = album?.artistNames ?? widget.initialArtist ?? '';
@@ -345,7 +405,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       }
 
       for (var trackIdx = 0; trackIdx < discTracks.length; trackIdx++) {
-        final track = discTracks[trackIdx];
+        final track = overrides.applyTrackMetadata(discTracks[trackIdx]);
         final playIndex = globalIndex;
         globalIndex++;
 

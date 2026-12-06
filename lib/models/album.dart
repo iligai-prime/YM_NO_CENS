@@ -31,6 +31,28 @@ class Album {
     return '$title ($v)';
   }
 
+  Album copyWith({
+    String? id,
+    String? title,
+    List<String>? artists,
+    int? year,
+    String? genre,
+    String? coverUri,
+    int? trackCount,
+    String? version,
+  }) {
+    return Album(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      artists: artists ?? this.artists,
+      year: year ?? this.year,
+      genre: genre ?? this.genre,
+      coverUri: coverUri ?? this.coverUri,
+      trackCount: trackCount ?? this.trackCount,
+      version: version ?? this.version,
+    );
+  }
+
   String? coverUrl({int size = 400}) {
     final uri = coverUri?.trim();
     if (uri == null || uri.isEmpty) return null;

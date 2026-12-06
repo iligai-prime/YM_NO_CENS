@@ -27,6 +27,7 @@ class TrackTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final player = context.watch<PlayerController>();
     final overrides = context.watch<OverrideService>();
+    final displayTrack = overrides.applyTrackMetadata(track);
     final isCurrent = player.currentTrack?.id == track.id;
     final hasOverride = overrides.hasAnyAvailableOverride(track.id);
 
@@ -37,7 +38,7 @@ class TrackTile extends StatelessWidget {
           onTap: onTap,
           onLongPress: () => showTrackOptionsSheet(
             context,
-            track,
+            displayTrack,
             showGoToAlbum: showGoToAlbum,
           ),
           child: Padding(
@@ -48,7 +49,7 @@ class TrackTile extends StatelessWidget {
                   alignment: Alignment.center,
                   children: [
                     ArtworkImage(
-                      url: track.coverUrl(size: 200),
+                      url: displayTrack.coverUrl(size: 200),
                       size: 50,
                       borderRadius: 8,
                     ),
@@ -79,7 +80,7 @@ class TrackTile extends StatelessWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              track.displayTitle,
+                              displayTrack.displayTitle,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -91,7 +92,7 @@ class TrackTile extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (track.explicit) ...[
+                          if (displayTrack.explicit) ...[
                             const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -139,7 +140,7 @@ class TrackTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        track.artistNames,
+                        displayTrack.artistNames,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -153,7 +154,7 @@ class TrackTile extends StatelessWidget {
                 IconButton(
                   onPressed: () => showTrackOptionsSheet(
                     context,
-                    track,
+                    displayTrack,
                     showGoToAlbum: showGoToAlbum,
                   ),
                   icon: const Icon(

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../screens/now_playing_screen.dart';
+import '../services/override_service.dart';
 import '../services/player_controller.dart';
 import '../theme/apple_music_theme.dart';
 import 'artwork_image.dart';
@@ -15,8 +16,12 @@ class MiniPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final player = context.watch<PlayerController>();
-    final track = player.currentTrack;
-    if (track == null) return const SizedBox.shrink();
+    final overrides = context.watch<OverrideService>();
+    final rawTrack = player.currentTrack;
+    if (rawTrack == null) return const SizedBox.shrink();
+    final track = player.forceYandexForCurrent
+        ? rawTrack
+        : overrides.applyTrackMetadata(rawTrack);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),

@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 /// Local server on 127.0.0.1:8787 that:
-/// 1) Serves the compiled `build/web` Wave Music player UI for instant 60fps PC use
-/// 2) Proxies `/proxy?url=...` requests to Yandex Music API & cover CDN without CORS issues
+/// 1) Serves the compiled `build/web` Wave Music player UI for instant PC use
+/// 2) Proxies `/proxy?url=...` requests to Yandex Music API, CDN, and raw
+///    uncensored audio overrides (with Range seeking and Content-Type sniffing).
 Future<void> main() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 8787);
   final client = HttpClient()..autoUncompress = true;
@@ -45,6 +47,12 @@ Future<void> _handleProxy(HttpRequest req, HttpClient client) async {
     if (ymToken != null && ymToken.isNotEmpty) {
       upstreamReq.headers.set('Authorization', 'OAuth $ymToken');
     }
+
+    final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+    if (rangeHeader != null && rangeHeader.isNotEmpty) {
+      upstreamReq.headers.set(HttpHeaders.rangeHeader, rangeHeader);
+    }
+
     upstreamReq.headers.set(
       'X-Yandex-Music-Client',
       'YandexMusicAndroid/24023621',
@@ -61,22 +69,96 @@ Future<void> _handleProxy(HttpRequest req, HttpClient client) async {
     final upstreamResp = await upstreamReq.close();
 
     req.response.statusCode = upstreamResp.statusCode;
+
+    for (final headerName in const [
+      HttpHeaders.acceptRangesHeader,
+      HttpHeaders.contentRangeHeader,
+      HttpHeaders.contentLengthHeader,
+    ]) {
+      final headerVal = upstreamResp.headers.value(headerName);
+      if (headerVal != null && headerVal.isNotEmpty) {
+        req.response.headers.set(headerName, headerVal);
+      }
+    }
+
     final respContentType =
         upstreamResp.headers.value(HttpHeaders.contentTypeHeader);
-    if (respContentType != null) {
+    final needsSniff = respContentType == null ||
+        respContentType.isEmpty ||
+        respContentType.startsWith('application/octet-stream');
+
+    if (!needsSniff) {
+      req.response.headers.set(
+        HttpHeaders.contentTypeHeader,
+        respContentType,
+      );
+      await req.response.addStream(upstreamResp);
+      await req.response.close();
+      return;
+    }
+
+    final iterator = StreamIterator<List<int>>(upstreamResp);
+    if (await iterator.moveNext()) {
+      final firstChunk = iterator.current;
+      final sniffed = _sniffAudioMime(
+        firstChunk,
+        targetPath: targetUri.path,
+      );
+      req.response.headers.set(
+        HttpHeaders.contentTypeHeader,
+        sniffed ?? respContentType ?? 'application/octet-stream',
+      );
+      req.response.add(firstChunk);
+      while (await iterator.moveNext()) {
+        req.response.add(iterator.current);
+      }
+    } else if (respContentType != null && respContentType.isNotEmpty) {
       req.response.headers.set(
         HttpHeaders.contentTypeHeader,
         respContentType,
       );
     }
 
-    await req.response.addStream(upstreamResp);
     await req.response.close();
   } catch (e) {
     req.response.statusCode = HttpStatus.badGateway;
     req.response.write('Proxy error: $e');
     await req.response.close();
   }
+}
+
+String? _sniffAudioMime(List<int> bytes, {required String targetPath}) {
+  if (bytes.length >= 8 &&
+      bytes[4] == 0x66 &&
+      bytes[5] == 0x74 &&
+      bytes[6] == 0x79 &&
+      bytes[7] == 0x70) {
+    return 'audio/mp4';
+  }
+  if (bytes.length >= 4) {
+    if (bytes[0] == 0x66 &&
+        bytes[1] == 0x4C &&
+        bytes[2] == 0x61 &&
+        bytes[3] == 0x43) {
+      return 'audio/flac';
+    }
+    if (bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46) {
+      return 'audio/wav';
+    }
+    if (bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33) {
+      return 'audio/mpeg'; // ID3
+    }
+  }
+  if (bytes.length >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) {
+    return 'audio/mpeg';
+  }
+  if (targetPath.contains('/tracks/')) {
+    return 'audio/mpeg';
+  }
+  return null;
 }
 
 Future<void> _serveStaticWebFile(HttpRequest req) async {
@@ -139,6 +221,10 @@ void _setCorsHeaders(HttpResponse response) {
   );
   response.headers.set(
     'Access-Control-Allow-Headers',
-    'Origin, Content-Type, Accept, Authorization, X-YM-Token, X-Yandex-Music-Client',
+    'Origin, Content-Type, Accept, Authorization, Range, X-YM-Token, X-Yandex-Music-Client',
+  );
+  response.headers.set(
+    'Access-Control-Expose-Headers',
+    'Accept-Ranges, Content-Range, Content-Length, Content-Type',
   );
 }
