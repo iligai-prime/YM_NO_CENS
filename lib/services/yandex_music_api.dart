@@ -1,0 +1,374 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:xml/xml.dart';
+
+import '../models/account_info.dart';
+import '../models/playlist.dart';
+import '../models/track.dart';
+
+class YandexApiException implements Exception {
+  YandexApiException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() =>
+      statusCode != null ? 'YandexApiException($statusCode): $message' : message;
+}
+
+/// Client for Yandex Music mobile REST API (`api.music.yandex.net`).
+class YandexMusicApi {
+  YandexMusicApi({http.Client? client}) : _client = client ?? http.Client();
+
+  static const String _host = 'api.music.yandex.net';
+  static const String _signSalt = 'XGRlBW9FXlekgbPrRHuSiA';
+
+  final http.Client _client;
+  String _token = '';
+
+  void setToken(String token) {
+    _token = token.trim();
+  }
+
+  Map<String, String> get _headers => {
+        'Authorization': 'OAuth $_token',
+        'X-Yandex-Music-Client': 'YandexMusicAndroid/24023621',
+        'Accept-Language': 'ru',
+        'User-Agent': 'Yandex-Music-API',
+      };
+
+  Uri _uri(String path, [Map<String, String>? queryParameters]) {
+    return Uri.https(_host, path, queryParameters);
+  }
+
+  dynamic _decodeEnvelope(http.Response response) {
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw YandexApiException(
+        'Недействительный или истёкший токен.',
+        statusCode: response.statusCode,
+      );
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw YandexApiException(
+        'Ошибка сервера Яндекс Музыки (${response.statusCode}).',
+        statusCode: response.statusCode,
+      );
+    }
+
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is Map<String, dynamic>) {
+      if (decoded.containsKey('error')) {
+        final err = decoded['error'];
+        final msg = err is Map<String, dynamic>
+            ? (err['message'] as String? ?? '$err')
+            : '$err';
+        throw YandexApiException(msg, statusCode: response.statusCode);
+      }
+      if (decoded.containsKey('result')) {
+        return decoded['result'];
+      }
+    }
+    return decoded;
+  }
+
+  Future<dynamic> _get(String path, [Map<String, String>? query]) async {
+    final response = await _client
+        .get(_uri(path, query), headers: _headers)
+        .timeout(const Duration(seconds: 15));
+    return _decodeEnvelope(response);
+  }
+
+  Future<dynamic> _postForm(
+    String path, {
+    Map<String, String>? query,
+    Map<String, String>? body,
+  }) async {
+    final response = await _client
+        .post(
+          _uri(path, query),
+          headers: {
+            ..._headers,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: body,
+        )
+        .timeout(const Duration(seconds: 15));
+    return _decodeEnvelope(response);
+  }
+
+  Future<AccountInfo> getAccountStatus() async {
+    final result = await _get('/account/status');
+    if (result is! Map<String, dynamic>) {
+      throw YandexApiException('Некорректный ответ /account/status.');
+    }
+    return AccountInfo.fromStatusJson(result);
+  }
+
+  Future<({String batchId, List<Track> tracks})> getMyWaveTracks({
+    String? queueTrackId,
+  }) async {
+    final query = <String, String>{'settings2': 'true'};
+    if (queueTrackId != null && queueTrackId.isNotEmpty) {
+      query['queue'] = queueTrackId;
+    }
+    final result = await _get('/rotor/station/user:onyourwave/tracks', query);
+    if (result is! Map<String, dynamic>) {
+      throw YandexApiException('Не удалось загрузить Мою волну.');
+    }
+
+    final batchId = (result['batchId'] as String?) ?? '';
+    final sequence = result['sequence'] as List<dynamic>? ?? const [];
+    final tracks = <Track>[];
+    for (final item in sequence) {
+      if (item is Map<String, dynamic>) {
+        final trackJson = item['track'];
+        if (trackJson is Map<String, dynamic>) {
+          tracks.add(Track.fromJson(trackJson));
+        }
+      }
+    }
+    return (batchId: batchId, tracks: tracks);
+  }
+
+  Future<void> sendWaveFeedback({
+    required String batchId,
+    required String type,
+    String? trackId,
+    double? totalPlayedSeconds,
+  }) async {
+    if (batchId.isEmpty) return;
+    try {
+      final payload = <String, dynamic>{
+        'type': type,
+        'timestamp': DateTime.now().toUtc().toIso8601String(),
+      };
+      if (trackId != null && trackId.isNotEmpty) {
+        payload['trackId'] = trackId;
+      }
+      if (totalPlayedSeconds != null) {
+        payload['totalPlayedSeconds'] = totalPlayedSeconds;
+      }
+
+      await _client
+          .post(
+            _uri('/rotor/station/user:onyourwave/feedback', {
+              'batch-id': batchId,
+            }),
+            headers: {
+              ..._headers,
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+      // Telemetry failures should never interrupt playback.
+    }
+  }
+
+  Future<Set<String>> getLikedTrackIds(int uid) async {
+    final result = await _get('/users/$uid/likes/tracks');
+    if (result is! Map<String, dynamic>) return {};
+    final library = result['library'] as Map<String, dynamic>? ?? const {};
+    final rawTracks = library['tracks'] as List<dynamic>? ?? const [];
+    final ids = <String>{};
+    for (final item in rawTracks) {
+      if (item is Map<String, dynamic> && item['id'] != null) {
+        ids.add('${item['id']}');
+      }
+    }
+    return ids;
+  }
+
+  Future<List<Track>> getLikedTracks(int uid, {int limit = 200}) async {
+    final result = await _get('/users/$uid/likes/tracks');
+    if (result is! Map<String, dynamic>) return [];
+    final library = result['library'] as Map<String, dynamic>? ?? const {};
+    final rawTracks = library['tracks'] as List<dynamic>? ?? const [];
+
+    final orderedIds = <String>[];
+    for (final item in rawTracks) {
+      if (item is Map<String, dynamic> && item['id'] != null) {
+        final id = '${item['id']}';
+        final albumId = item['albumId'];
+        orderedIds.add(albumId != null ? '$id:$albumId' : id);
+        if (orderedIds.length >= limit) break;
+      }
+    }
+    if (orderedIds.isEmpty) return [];
+
+    final tracksById = <String, Track>{};
+    const chunkSize = 50;
+    for (var i = 0; i < orderedIds.length; i += chunkSize) {
+      final chunk = orderedIds.sublist(
+        i,
+        i + chunkSize > orderedIds.length ? orderedIds.length : i + chunkSize,
+      );
+      final metaResult = await _postForm(
+        '/tracks',
+        body: {'track-ids': chunk.join(',')},
+      );
+      if (metaResult is List<dynamic>) {
+        for (final raw in metaResult) {
+          if (raw is Map<String, dynamic>) {
+            final track = Track.fromJson(raw);
+            tracksById[track.id] = track;
+          }
+        }
+      }
+    }
+
+    final ordered = <Track>[];
+    for (final fullId in orderedIds) {
+      final baseId = fullId.split(':').first;
+      final track = tracksById[baseId];
+      if (track != null) {
+        ordered.add(track);
+      }
+    }
+    return ordered;
+  }
+
+  Future<void> likeTrack(int uid, Track track) async {
+    await _postForm(
+      '/users/$uid/likes/tracks/add-multiple',
+      body: {'track-ids': track.fullId},
+    );
+  }
+
+  Future<void> unlikeTrack(int uid, Track track) async {
+    await _postForm(
+      '/users/$uid/likes/tracks/remove',
+      body: {'track-ids': track.fullId},
+    );
+  }
+
+  Future<List<UserPlaylist>> getUserPlaylists(int uid) async {
+    final result = await _get('/users/$uid/playlists/list');
+    if (result is! List<dynamic>) return [];
+    return result
+        .whereType<Map<String, dynamic>>()
+        .map(UserPlaylist.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<List<Track>> getPlaylistTracks(int uid, int kind) async {
+    final result = await _get('/users/$uid/playlists/$kind');
+    if (result is! Map<String, dynamic>) return [];
+    final rawTracks = result['tracks'] as List<dynamic>? ?? const [];
+    final tracks = <Track>[];
+    for (final item in rawTracks) {
+      if (item is Map<String, dynamic>) {
+        final trackJson = item['track'];
+        if (trackJson is Map<String, dynamic>) {
+          tracks.add(Track.fromJson(trackJson));
+        } else if (item.containsKey('title')) {
+          tracks.add(Track.fromJson(item));
+        }
+      }
+    }
+    return tracks;
+  }
+
+  Future<List<Track>> searchTracks(String query, {int page = 0}) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return [];
+    final result = await _get('/search', {
+      'text': trimmed,
+      'type': 'track',
+      'page': '$page',
+      'nocorrect': 'false',
+    });
+    if (result is! Map<String, dynamic>) return [];
+    final tracksBlock = result['tracks'] as Map<String, dynamic>? ?? const {};
+    final results = tracksBlock['results'] as List<dynamic>? ?? const [];
+    return results
+        .whereType<Map<String, dynamic>>()
+        .map(Track.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<Uri> getDirectStreamUrl(String trackId) async {
+    final infoResult = await _get('/tracks/$trackId/download-info');
+    if (infoResult is! List<dynamic> || infoResult.isEmpty) {
+      throw YandexApiException('Трек недоступен для воспроизведения.');
+    }
+
+    final candidates = infoResult
+        .whereType<Map<String, dynamic>>()
+        .where((entry) => entry['downloadInfoUrl'] != null)
+        .toList();
+
+    if (candidates.isEmpty) {
+      throw YandexApiException('Не найдены ссылки на аудиопоток.');
+    }
+
+    final fullVersions =
+        candidates.where((e) => e['preview'] != true).toList();
+    final pool = fullVersions.isNotEmpty ? fullVersions : candidates;
+
+    // Prefer iOS-native codecs (mp3 / aac) and highest bitrate.
+    final iosCompatible = pool.where((e) {
+      final codec = '${e['codec'] ?? ''}'.toLowerCase();
+      return codec == 'mp3' || codec == 'aac';
+    }).toList();
+    final selectable = iosCompatible.isNotEmpty ? iosCompatible : pool;
+
+    selectable.sort((a, b) {
+      final bitrateA = (a['bitrateInKbps'] as num?)?.toInt() ?? 0;
+      final bitrateB = (b['bitrateInKbps'] as num?)?.toInt() ?? 0;
+      return bitrateB.compareTo(bitrateA);
+    });
+
+    final chosen = selectable.first;
+    final downloadInfoUrl = chosen['downloadInfoUrl'] as String;
+    final codec = '${chosen['codec'] ?? 'mp3'}'.toLowerCase();
+
+    final xmlResponse = await _client
+        .get(Uri.parse(downloadInfoUrl), headers: _headers)
+        .timeout(const Duration(seconds: 15));
+
+    if (xmlResponse.statusCode < 200 || xmlResponse.statusCode >= 300) {
+      throw YandexApiException(
+        'Ошибка получения параметров потока (${xmlResponse.statusCode}).',
+        statusCode: xmlResponse.statusCode,
+      );
+    }
+
+    final xmlText = utf8.decode(xmlResponse.bodyBytes);
+    final doc = XmlDocument.parse(xmlText);
+    final host = _xmlTag(doc, 'host');
+    final path = _xmlTag(doc, 'path');
+    final ts = _xmlTag(doc, 'ts');
+    final s = _xmlTag(doc, 's');
+
+    if (host.isEmpty || path.isEmpty || ts.isEmpty || s.isEmpty) {
+      throw YandexApiException('Неполный XML потока.');
+    }
+
+    final cleanPath = path.startsWith('/') ? path.substring(1) : path;
+    final sign = md5.convert(utf8.encode('$_signSalt$cleanPath$s')).toString();
+    return Uri.parse('https://$host/get-$codec/$sign/$ts$path');
+  }
+
+  Future<String?> getTrackLyrics(String trackId) async {
+    try {
+      final result = await _get('/tracks/$trackId/supplement');
+      if (result is! Map<String, dynamic>) return null;
+      final lyrics = result['lyrics'] as Map<String, dynamic>?;
+      final text = (lyrics?['fullLyrics'] as String?)?.trim();
+      return (text != null && text.isNotEmpty) ? text : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _xmlTag(XmlDocument doc, String tagName) {
+    final elements = doc.findAllElements(tagName);
+    if (elements.isEmpty) return '';
+    return elements.first.innerText.trim();
+  }
+}
