@@ -1,14 +1,14 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track.dart';
 import '../models/track_override.dart';
+import 'local_file_store.dart';
+import 'web_proxy_helper.dart';
 
 typedef ResolvedTrackSource = ({
   Uri? uri,
@@ -119,36 +119,28 @@ class OverrideService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Picks an audio file from the iOS Files app / device storage and copies
-  /// it into the app's Documents/overrides directory.
+  /// Picks an audio file from the iOS Files app / device storage and stores it.
   Future<TrackOverride?> pickLocalFileForTrack(Track track) async {
-    final PlatformFile? picked = await FilePicker.platform.pickFile(
+    final PlatformFile? picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['mp3', 'm4a', 'wav', 'flac', 'aac'],
     );
     if (picked == null) return null;
 
-    final docsDir = await getApplicationDocumentsDirectory();
-    final overridesDir = Directory('${docsDir.path}/overrides');
-    if (!await overridesDir.exists()) {
-      await overridesDir.create(recursive: true);
-    }
-
     final ext = _extractExtension(picked.name);
     final safeId = track.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final destPath = '${overridesDir.path}/$safeId.$ext';
 
-    if (picked.path != null && picked.path!.isNotEmpty) {
-      await File(picked.path!).copy(destPath);
-    } else {
-      final bytes = await picked.readAsBytes();
-      await File(destPath).writeAsBytes(bytes, flush: true);
-    }
+    final storedLocation = await saveOverrideAudio(
+      safeTrackId: safeId,
+      extension: ext,
+      sourcePath: picked.path,
+      readBytes: picked.readAsBytes,
+    );
 
     final override = TrackOverride(
       trackId: track.id,
       type: OverrideSourceType.localFile,
-      value: destPath,
+      value: storedLocation,
       label: picked.name,
       enabled: true,
       trackTitle: track.displayTitle,
@@ -209,14 +201,7 @@ class OverrideService extends ChangeNotifier {
   Future<void> removeOverride(String trackId) async {
     final removed = _manualOverrides.remove(trackId);
     if (removed != null && removed.type == OverrideSourceType.localFile) {
-      try {
-        final file = File(removed.value);
-        if (await file.exists()) {
-          await file.delete();
-        }
-      } catch (_) {
-        // Ignore cleanup failure.
-      }
+      await deleteLocalOverride(removed.value);
     }
     await _persistOverrides();
     notifyListeners();
@@ -261,7 +246,7 @@ class OverrideService extends ChangeNotifier {
 
     try {
       final response = await _client
-          .get(Uri.parse(url))
+          .get(maybeProxyUri(Uri.parse(url)))
           .timeout(const Duration(seconds: 12));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('HTTP ${response.statusCode}');
@@ -322,11 +307,11 @@ class OverrideService extends ChangeNotifier {
     if (manual != null && manual.enabled) {
       switch (manual.type) {
         case OverrideSourceType.localFile:
-          final file = File(manual.value);
-          if (await file.exists()) {
+          final resolved = await resolveLocalOverrideLocation(manual.value);
+          if (resolved.filePath != null || resolved.webUri != null) {
             return (
-              uri: null,
-              filePath: manual.value,
+              uri: resolved.webUri,
+              filePath: resolved.filePath,
               altYandexTrackId: null,
               isOverridden: true,
               sourceLabel: 'Файл: ${manual.label}',
@@ -378,7 +363,7 @@ class OverrideService extends ChangeNotifier {
         if (parsed != null && parsed.hasScheme) {
           try {
             final headResp = await _client
-                .head(parsed)
+                .head(maybeProxyUri(parsed))
                 .timeout(const Duration(seconds: 3));
             if (headResp.statusCode >= 200 && headResp.statusCode < 300) {
               return (
@@ -406,10 +391,11 @@ class OverrideService extends ChangeNotifier {
   }
 
   Future<void> _persistOverrides() async {
-    final encoded = jsonEncode(
-      _manualOverrides.values.map((e) => e.toJson()).toList(growable: false),
-    );
-    await _prefs?.setString(_overridesKey, encoded);
+    final persistable = _manualOverrides.values
+        .where((e) => !e.value.startsWith('webmem:'))
+        .map((e) => e.toJson())
+        .toList(growable: false);
+    await _prefs?.setString(_overridesKey, jsonEncode(persistable));
   }
 
   String _extractExtension(String fileName) {

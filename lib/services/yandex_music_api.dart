@@ -1,12 +1,14 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
 import '../models/account_info.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
+import 'web_proxy_helper.dart';
 
 class YandexApiException implements Exception {
   YandexApiException(this.message, {this.statusCode});
@@ -33,15 +35,19 @@ class YandexMusicApi {
     _token = token.trim();
   }
 
-  Map<String, String> get _headers => {
-        'Authorization': 'OAuth $_token',
-        'X-Yandex-Music-Client': 'YandexMusicAndroid/24023621',
-        'Accept-Language': 'ru',
-        'User-Agent': 'Yandex-Music-API',
-      };
+  Map<String, String> get _headers => kIsWeb
+      ? {
+          'X-YM-Token': _token,
+        }
+      : {
+          'Authorization': 'OAuth $_token',
+          'X-Yandex-Music-Client': 'YandexMusicAndroid/24023621',
+          'Accept-Language': 'ru',
+          'User-Agent': 'Yandex-Music-API',
+        };
 
   Uri _uri(String path, [Map<String, String>? queryParameters]) {
-    return Uri.https(_host, path, queryParameters);
+    return maybeProxyUri(Uri.https(_host, path, queryParameters));
   }
 
   dynamic _decodeEnvelope(http.Response response) {
@@ -310,7 +316,6 @@ class YandexMusicApi {
         candidates.where((e) => e['preview'] != true).toList();
     final pool = fullVersions.isNotEmpty ? fullVersions : candidates;
 
-    // Prefer iOS-native codecs (mp3 / aac) and highest bitrate.
     final iosCompatible = pool.where((e) {
       final codec = '${e['codec'] ?? ''}'.toLowerCase();
       return codec == 'mp3' || codec == 'aac';
@@ -328,7 +333,7 @@ class YandexMusicApi {
     final codec = '${chosen['codec'] ?? 'mp3'}'.toLowerCase();
 
     final xmlResponse = await _client
-        .get(Uri.parse(downloadInfoUrl), headers: _headers)
+        .get(maybeProxyUri(Uri.parse(downloadInfoUrl)), headers: _headers)
         .timeout(const Duration(seconds: 15));
 
     if (xmlResponse.statusCode < 200 || xmlResponse.statusCode >= 300) {

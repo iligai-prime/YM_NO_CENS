@@ -1,5 +1,6 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -15,14 +16,19 @@ import 'theme/apple_music_theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final audioHandler = await AudioService.init(
-    builder: WaveAudioHandler.new,
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.personal.wave.audio',
-      androidNotificationChannelName: 'Wave Music',
-      androidNotificationOngoing: true,
-    ),
-  );
+  final WaveAudioHandler audioHandler;
+  if (kIsWeb) {
+    audioHandler = WaveAudioHandler();
+  } else {
+    audioHandler = await AudioService.init(
+      builder: WaveAudioHandler.new,
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.personal.wave.audio',
+        androidNotificationChannelName: 'Wave Music',
+        androidNotificationOngoing: true,
+      ),
+    );
+  }
 
   final api = YandexMusicApi();
   final overrideService = OverrideService();
@@ -68,6 +74,42 @@ class WaveMusicApp extends StatelessWidget {
       title: 'Wave Music',
       debugShowCheckedModeBanner: false,
       theme: buildAppleMusicTheme(),
+      builder: (context, child) {
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth <= 520) {
+              return child ?? const SizedBox.shrink();
+            }
+            return ColoredBox(
+              color: const Color(0xFF0B0B0F),
+              child: Center(
+                child: Container(
+                  width: 430,
+                  height: constraints.maxHeight.clamp(600, 932),
+                  margin: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    color: AppleMusicColors.background,
+                    borderRadius: BorderRadius.circular(36),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.12),
+                      width: 1.5,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.75),
+                        blurRadius: 48,
+                        offset: const Offset(0, 20),
+                      ),
+                    ],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
+            );
+          },
+        );
+      },
       home: switch (auth.status) {
         AuthStatus.loading => const Scaffold(
             backgroundColor: AppleMusicColors.background,

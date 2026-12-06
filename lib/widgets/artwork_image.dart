@@ -1,7 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
+import '../services/web_proxy_helper.dart';
 import '../theme/apple_music_theme.dart';
 
 /// Rounded Apple Music-style album/track artwork with graceful dark fallback.
@@ -36,14 +37,28 @@ class ArtworkImage extends StatelessWidget {
       ),
     );
 
-    if (url == null || url!.isEmpty) {
+    final resolvedUrl = maybeProxyImageUrl(url);
+    if (resolvedUrl == null || resolvedUrl.isEmpty) {
       return placeholder;
+    }
+
+    if (kIsWeb) {
+      return ClipRRect(
+        borderRadius: radius,
+        child: Image.network(
+          resolvedUrl,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => placeholder,
+        ),
+      );
     }
 
     return ClipRRect(
       borderRadius: radius,
       child: CachedNetworkImage(
-        imageUrl: url!,
+        imageUrl: resolvedUrl,
         width: size,
         height: size,
         fit: BoxFit.cover,

@@ -29,8 +29,11 @@ migrate_working_dir/
 .pub/
 /build/
 
-# Native iOS directory (generated freshly in GitHub Actions)
+# Native iOS & generated Web directories
 ios/
+web/
+.metadata
+pubspec.lock
 
 # Build artifacts
 *.ipa

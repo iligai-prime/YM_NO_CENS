@@ -29,42 +29,48 @@ class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
   bool get isPlaying => _player.playing;
 
   Future<void> _init() async {
-    final session = await AudioSession.instance;
-    await session.configure(const AudioSessionConfiguration.music());
+    if (!kIsWeb) {
+      try {
+        final session = await AudioSession.instance;
+        await session.configure(const AudioSessionConfiguration.music());
 
-    session.becomingNoisyEventStream.listen((_) {
-      pause();
-    });
+        session.becomingNoisyEventStream.listen((_) {
+          pause();
+        });
 
-    session.interruptionEventStream.listen((event) {
-      if (event.begin) {
-        switch (event.type) {
-          case AudioInterruptionType.duck:
-            _player.setVolume(0.4);
-            break;
-          case AudioInterruptionType.pause:
-          case AudioInterruptionType.unknown:
-            _playInterrupted = _player.playing;
-            pause();
-            break;
-        }
-      } else {
-        switch (event.type) {
-          case AudioInterruptionType.duck:
-            _player.setVolume(1.0);
-            break;
-          case AudioInterruptionType.pause:
-            if (_playInterrupted) {
-              play();
+        session.interruptionEventStream.listen((event) {
+          if (event.begin) {
+            switch (event.type) {
+              case AudioInterruptionType.duck:
+                _player.setVolume(0.4);
+                break;
+              case AudioInterruptionType.pause:
+              case AudioInterruptionType.unknown:
+                _playInterrupted = _player.playing;
+                pause();
+                break;
             }
-            _playInterrupted = false;
-            break;
-          case AudioInterruptionType.unknown:
-            _playInterrupted = false;
-            break;
-        }
+          } else {
+            switch (event.type) {
+              case AudioInterruptionType.duck:
+                _player.setVolume(1.0);
+                break;
+              case AudioInterruptionType.pause:
+                if (_playInterrupted) {
+                  play();
+                }
+                _playInterrupted = false;
+                break;
+              case AudioInterruptionType.unknown:
+                _playInterrupted = false;
+                break;
+            }
+          }
+        });
+      } catch (_) {
+        // Ignore session configuration issues on desktop platforms.
       }
-    });
+    }
 
     _player.playbackEventStream.listen(_broadcastPlaybackState);
     _player.processingStateStream.listen((state) {

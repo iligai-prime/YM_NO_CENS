@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/account_info.dart';
 import 'yandex_music_api.dart';
@@ -10,7 +11,8 @@ enum AuthStatus {
   authenticated,
 }
 
-/// Manages Yandex Music OAuth token persistence in iOS Keychain and session state.
+/// Manages Yandex Music OAuth token persistence in iOS Keychain (or local prefs on PC Web)
+/// and session state.
 class AuthController extends ChangeNotifier {
   AuthController({required this.api});
 
@@ -37,10 +39,7 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final savedToken = await _storage.read(
-        key: _tokenKey,
-        iOptions: _iosOptions,
-      );
+      final savedToken = await _readStoredToken();
       if (savedToken == null || savedToken.trim().isEmpty) {
         _status = AuthStatus.unauthenticated;
         notifyListeners();
@@ -72,11 +71,7 @@ class AuthController extends ChangeNotifier {
     try {
       api.setToken(cleaned);
       final accountInfo = await api.getAccountStatus();
-      await _storage.write(
-        key: _tokenKey,
-        value: cleaned,
-        iOptions: _iosOptions,
-      );
+      await _writeStoredToken(cleaned);
       _account = accountInfo;
       _status = AuthStatus.authenticated;
       _isBusy = false;
@@ -93,12 +88,38 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
-    await _storage.delete(key: _tokenKey, iOptions: _iosOptions);
+    await _deleteStoredToken();
     api.setToken('');
     _account = null;
     _errorMessage = null;
     _status = AuthStatus.unauthenticated;
     notifyListeners();
+  }
+
+  Future<String?> _readStoredToken() async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_tokenKey);
+    }
+    return _storage.read(key: _tokenKey, iOptions: _iosOptions);
+  }
+
+  Future<void> _writeStoredToken(String token) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_tokenKey, token);
+      return;
+    }
+    await _storage.write(key: _tokenKey, value: token, iOptions: _iosOptions);
+  }
+
+  Future<void> _deleteStoredToken() async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_tokenKey);
+      return;
+    }
+    await _storage.delete(key: _tokenKey, iOptions: _iosOptions);
   }
 
   String _cleanToken(String input) {

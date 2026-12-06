@@ -2,12 +2,14 @@ import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/track.dart';
 import '../services/override_service.dart';
 import '../services/player_controller.dart';
+import '../services/web_proxy_helper.dart';
 import '../services/yandex_music_api.dart';
 import '../theme/apple_music_theme.dart';
 import '../widgets/artwork_image.dart';
@@ -66,10 +68,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           if (coverUrl != null)
             ImageFiltered(
               imageFilter: ImageFilter.blur(sigmaX: 65, sigmaY: 65),
-              child: CachedNetworkImage(
-                imageUrl: coverUrl,
-                fit: BoxFit.cover,
-              ),
+              child: kIsWeb
+                  ? Image.network(
+                      maybeProxyImageUrl(coverUrl)!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    )
+                  : CachedNetworkImage(
+                      imageUrl: coverUrl,
+                      fit: BoxFit.cover,
+                    ),
             ),
           Container(
             decoration: BoxDecoration(
