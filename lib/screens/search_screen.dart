@@ -4,10 +4,12 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/album.dart';
 import '../models/track.dart';
 import '../services/player_controller.dart';
 import '../services/yandex_music_api.dart';
 import '../theme/apple_music_theme.dart';
+import '../widgets/album_grid.dart';
 import '../widgets/track_tile.dart';
 import 'settings_screen.dart';
 
@@ -21,9 +23,11 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _queryController = TextEditingController();
   Timer? _debounce;
+  int _segment = 0;
   bool _loading = false;
   String? _error;
-  List<Track> _results = const [];
+  List<Track> _tracks = const [];
+  List<Album> _albums = const [];
 
   @override
   void dispose() {
@@ -44,7 +48,8 @@ class _SearchScreenState extends State<SearchScreen> {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       setState(() {
-        _results = const [];
+        _tracks = const [];
+        _albums = const [];
         _loading = false;
         _error = null;
       });
@@ -58,10 +63,11 @@ class _SearchScreenState extends State<SearchScreen> {
 
     try {
       final api = context.read<YandexMusicApi>();
-      final tracks = await api.searchTracks(trimmed);
+      final result = await api.searchAll(trimmed);
       if (!mounted) return;
       setState(() {
-        _results = tracks;
+        _tracks = result.tracks;
+        _albums = result.albums;
         _loading = false;
       });
     } catch (e) {
@@ -156,6 +162,42 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           ),
         ),
+        if (_queryController.text.trim().isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: CupertinoSlidingSegmentedControl<int>(
+                groupValue: _segment,
+                backgroundColor: AppleMusicColors.surface,
+                thumbColor: AppleMusicColors.surfaceElevated,
+                children: const {
+                  0: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 7),
+                    child: Text(
+                      'Треки',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  1: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 7),
+                    child: Text(
+                      'Альбомы',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                },
+                onValueChanged: (value) {
+                  if (value != null) setState(() => _segment = value);
+                },
+              ),
+            ),
+          ),
         if (_loading)
           const SliverFillRemaining(
             child: Center(child: CupertinoActivityIndicator(radius: 14)),
@@ -175,7 +217,7 @@ class _SearchScreenState extends State<SearchScreen> {
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 32),
                 child: Text(
-                  'Найди любой трек, чтобы послушать или подменить его на оригинальную версию',
+                  'Найди любой трек или альбом, чтобы послушать или подменить трек на оригинальную версию',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppleMusicColors.textSecondary,
@@ -186,32 +228,46 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             ),
           )
-        else if (_results.isEmpty)
-          const SliverFillRemaining(
-            child: Center(
-              child: Text(
-                'Ничего не найдено',
-                style: TextStyle(color: AppleMusicColors.textSecondary),
+        else if (_segment == 0) ...[
+          if (_tracks.isEmpty)
+            const SliverFillRemaining(
+              child: Center(
+                child: Text(
+                  'Треки не найдены',
+                  style: TextStyle(color: AppleMusicColors.textSecondary),
+                ),
+              ),
+            )
+          else
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final track = _tracks[index];
+                  return TrackTile(
+                    track: track,
+                    onTap: () => player.playTracks(
+                      _tracks,
+                      initialIndex: index,
+                    ),
+                    showDivider: index != _tracks.length - 1,
+                  );
+                },
+                childCount: _tracks.length,
               ),
             ),
-          )
-        else
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                final track = _results[index];
-                return TrackTile(
-                  track: track,
-                  onTap: () => player.playTracks(
-                    _results,
-                    initialIndex: index,
-                  ),
-                  showDivider: index != _results.length - 1,
-                );
-              },
-              childCount: _results.length,
-            ),
-          ),
+        ] else ...[
+          if (_albums.isEmpty)
+            const SliverFillRemaining(
+              child: Center(
+                child: Text(
+                  'Альбомы не найдены',
+                  style: TextStyle(color: AppleMusicColors.textSecondary),
+                ),
+              ),
+            )
+          else
+            AlbumGrid(albums: _albums),
+        ],
         const SliverToBoxAdapter(child: SizedBox(height: 150)),
       ],
     );

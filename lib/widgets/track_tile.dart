@@ -15,11 +15,13 @@ class TrackTile extends StatelessWidget {
     required this.track,
     required this.onTap,
     this.showDivider = true,
+    this.showGoToAlbum = true,
   });
 
   final Track track;
   final VoidCallback onTap;
   final bool showDivider;
+  final bool showGoToAlbum;
 
   @override
   Widget build(BuildContext context) {
@@ -33,7 +35,11 @@ class TrackTile extends StatelessWidget {
       children: [
         InkWell(
           onTap: onTap,
-          onLongPress: () => showTrackOptionsSheet(context, track),
+          onLongPress: () => showTrackOptionsSheet(
+            context,
+            track,
+            showGoToAlbum: showGoToAlbum,
+          ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
@@ -145,7 +151,11 @@ class TrackTile extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  onPressed: () => showTrackOptionsSheet(context, track),
+                  onPressed: () => showTrackOptionsSheet(
+                    context,
+                    track,
+                    showGoToAlbum: showGoToAlbum,
+                  ),
                   icon: const Icon(
                     CupertinoIcons.ellipsis,
                     color: AppleMusicColors.textSecondary,

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wave_player/models/album.dart';
 import 'package:wave_player/models/track.dart';
 import 'package:wave_player/models/track_override.dart';
 
@@ -50,5 +51,48 @@ void main() {
     expect(restored.enabled, isTrue);
     expect(restored.trackTitle, 'Track Name');
     expect(restored.trackArtist, 'Artist');
+  });
+
+  test('Album.fromJson and Track.fromJson fallback metadata work cleanly', () {
+    final album = Album.fromJson({
+      'id': 4242,
+      'title': 'Midnight Tape',
+      'version': 'Deluxe',
+      'year': 2021,
+      'genre': 'hiphop',
+      'trackCount': 10,
+      'coverUri': 'avatars.yandex.net/get-music-content/9/8/%%',
+      'artists': [
+        {'name': 'MC Test'},
+      ],
+    });
+
+    expect(album.id, '4242');
+    expect(album.displayTitle, 'Midnight Tape (Deluxe)');
+    expect(album.artistNames, 'MC Test');
+    expect(album.year, 2021);
+    expect(
+      album.coverUrl(size: 600),
+      'https://avatars.yandex.net/get-music-content/9/8/600x600',
+    );
+
+    final track = Track.fromJson(
+      {
+        'id': 999,
+        'title': 'Track Without Album Field',
+        'durationMs': 120000,
+      },
+      fallbackAlbumId: album.id,
+      fallbackAlbumTitle: album.title,
+      fallbackCoverUri: album.coverUri,
+    );
+
+    expect(track.albumId, '4242');
+    expect(track.albumTitle, 'Midnight Tape');
+    expect(track.fullId, '999:4242');
+    expect(
+      track.coverUrl(size: 200),
+      'https://avatars.yandex.net/get-music-content/9/8/200x200',
+    );
   });
 }

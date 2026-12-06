@@ -6,24 +6,37 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/track.dart';
+import '../screens/album_detail_screen.dart';
 import '../services/override_service.dart';
 import '../services/player_controller.dart';
 import '../theme/apple_music_theme.dart';
 import 'artwork_image.dart';
 
-Future<void> showTrackOptionsSheet(BuildContext context, Track track) {
+Future<void> showTrackOptionsSheet(
+  BuildContext context,
+  Track track, {
+  bool showGoToAlbum = true,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
-    builder: (_) => TrackOptionsSheet(track: track),
+    builder: (_) => TrackOptionsSheet(
+      track: track,
+      showGoToAlbum: showGoToAlbum,
+    ),
   );
 }
 
 class TrackOptionsSheet extends StatelessWidget {
-  const TrackOptionsSheet({super.key, required this.track});
+  const TrackOptionsSheet({
+    super.key,
+    required this.track,
+    this.showGoToAlbum = true,
+  });
 
   final Track track;
+  final bool showGoToAlbum;
 
   @override
   Widget build(BuildContext context) {
@@ -126,6 +139,32 @@ class TrackOptionsSheet extends StatelessWidget {
                     Navigator.pop(context);
                   },
                 ),
+                if (showGoToAlbum &&
+                    track.albumId != null &&
+                    track.albumId!.isNotEmpty)
+                  _SheetActionTile(
+                    icon: CupertinoIcons.music_albums,
+                    iconColor: AppleMusicColors.textPrimary,
+                    title: 'Перейти к альбому',
+                    subtitle: (track.albumTitle != null &&
+                            track.albumTitle!.isNotEmpty)
+                        ? track.albumTitle
+                        : null,
+                    onTap: () {
+                      final navigator = Navigator.of(context);
+                      navigator.pop();
+                      navigator.push(
+                        CupertinoPageRoute<void>(
+                          builder: (_) => AlbumDetailScreen(
+                            albumId: track.albumId!,
+                            initialTitle: track.albumTitle,
+                            initialArtist: track.artistNames,
+                            initialCoverUrl: track.coverUrl(size: 600),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 _SheetActionTile(
                   icon: CupertinoIcons.folder_badge_plus,
                   iconColor: AppleMusicColors.overrideAccent,

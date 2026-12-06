@@ -2,12 +2,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/album.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
 import '../services/auth_controller.dart';
 import '../services/player_controller.dart';
 import '../services/yandex_music_api.dart';
 import '../theme/apple_music_theme.dart';
+import '../widgets/album_grid.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/track_tile.dart';
 import 'playlist_detail_screen.dart';
@@ -25,6 +27,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _loading = true;
   String? _error;
   List<Track> _likedTracks = const [];
+  List<Album> _likedAlbums = const [];
   List<UserPlaylist> _playlists = const [];
 
   @override
@@ -46,12 +49,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final api = context.read<YandexMusicApi>();
       final results = await Future.wait<dynamic>([
         api.getLikedTracks(uid),
+        api.getLikedAlbums(uid),
         api.getUserPlaylists(uid),
       ]);
       if (!mounted) return;
       setState(() {
         _likedTracks = results[0] as List<Track>;
-        _playlists = results[1] as List<UserPlaylist>;
+        _likedAlbums = results[1] as List<Album>;
+        _playlists = results[2] as List<UserPlaylist>;
         _loading = false;
       });
     } catch (e) {
@@ -113,15 +118,37 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   0: Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
                     child: Text(
-                      'Мне нравится',
-                      style: TextStyle(fontWeight: FontWeight.w600),
+                      'Любимые',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                   1: Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
                     child: Text(
+                      'Альбомы',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  2: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
                       'Плейлисты',
-                      style: TextStyle(fontWeight: FontWeight.w600),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 },
@@ -212,6 +239,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
             ],
+          ] else if (_segment == 1) ...[
+            if (_likedAlbums.isEmpty)
+              const SliverFillRemaining(
+                child: Center(
+                  child: Text(
+                    'Нет сохранённых альбомов',
+                    style: TextStyle(color: AppleMusicColors.textSecondary),
+                  ),
+                ),
+              )
+            else
+              AlbumGrid(albums: _likedAlbums),
           ] else ...[
             if (_playlists.isEmpty)
               const SliverFillRemaining(

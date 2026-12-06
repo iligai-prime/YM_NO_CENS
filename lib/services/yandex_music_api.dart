@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
 import '../models/account_info.dart';
+import '../models/album.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
 import 'web_proxy_helper.dart';
@@ -295,6 +296,148 @@ class YandexMusicApi {
         .whereType<Map<String, dynamic>>()
         .map(Track.fromJson)
         .toList(growable: false);
+  }
+
+  Future<({List<Track> tracks, List<Album> albums})> searchAll(
+    String query, {
+    int page = 0,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      return (tracks: const <Track>[], albums: const <Album>[]);
+    }
+    final result = await _get('/search', {
+      'text': trimmed,
+      'type': 'all',
+      'page': '$page',
+      'nocorrect': 'false',
+    });
+    if (result is! Map<String, dynamic>) {
+      return (tracks: const <Track>[], albums: const <Album>[]);
+    }
+
+    final tracksBlock = result['tracks'] as Map<String, dynamic>? ?? const {};
+    final trackResults = tracksBlock['results'] as List<dynamic>? ?? const [];
+    final tracks = trackResults
+        .whereType<Map<String, dynamic>>()
+        .map(Track.fromJson)
+        .toList(growable: false);
+
+    final albumsBlock = result['albums'] as Map<String, dynamic>? ?? const {};
+    final albumResults = albumsBlock['results'] as List<dynamic>? ?? const [];
+    final albums = albumResults
+        .whereType<Map<String, dynamic>>()
+        .map(Album.fromJson)
+        .toList(growable: false);
+
+    return (tracks: tracks, albums: albums);
+  }
+
+  Future<Set<String>> getLikedAlbumIds(int uid) async {
+    final result = await _get('/users/$uid/likes/albums');
+    if (result is! List<dynamic>) return {};
+    final ids = <String>{};
+    for (final item in result) {
+      if (item is Map<String, dynamic>) {
+        final rawId =
+            item['id'] ?? (item['album'] as Map<String, dynamic>?)?['id'];
+        if (rawId != null) {
+          ids.add('$rawId');
+        }
+      }
+    }
+    return ids;
+  }
+
+  Future<List<Album>> getLikedAlbums(int uid) async {
+    final result = await _get('/users/$uid/likes/albums', {'rich': 'true'});
+    if (result is! List<dynamic>) return [];
+
+    final albums = <Album>[];
+    final idsToFetch = <String>[];
+
+    for (final item in result) {
+      if (item is Map<String, dynamic>) {
+        final nested = item['album'];
+        if (nested is Map<String, dynamic> && nested['title'] != null) {
+          albums.add(Album.fromJson(nested));
+        } else if (item['title'] != null) {
+          albums.add(Album.fromJson(item));
+        } else if (item['id'] != null) {
+          idsToFetch.add('${item['id']}');
+        }
+      }
+    }
+
+    if (idsToFetch.isEmpty) return albums;
+
+    const chunkSize = 50;
+    for (var i = 0; i < idsToFetch.length; i += chunkSize) {
+      final chunk = idsToFetch.sublist(
+        i,
+        i + chunkSize > idsToFetch.length ? idsToFetch.length : i + chunkSize,
+      );
+      final metaResult = await _postForm(
+        '/albums',
+        body: {'album-ids': chunk.join(',')},
+      );
+      if (metaResult is List<dynamic>) {
+        for (final raw in metaResult) {
+          if (raw is Map<String, dynamic>) {
+            albums.add(Album.fromJson(raw));
+          }
+        }
+      }
+    }
+    return albums;
+  }
+
+  Future<void> likeAlbum(int uid, String albumId) async {
+    await _postForm(
+      '/users/$uid/likes/albums/add-multiple',
+      body: {'album-ids': albumId},
+    );
+  }
+
+  Future<void> unlikeAlbum(int uid, String albumId) async {
+    await _postForm(
+      '/users/$uid/likes/albums/remove',
+      body: {'album-ids': albumId},
+    );
+  }
+
+  Future<AlbumDetails> getAlbumWithTracks(String albumId) async {
+    final result = await _get('/albums/$albumId/with-tracks');
+    if (result is! Map<String, dynamic>) {
+      throw YandexApiException('Не удалось загрузить альбом.');
+    }
+
+    final album = Album.fromJson(result);
+    final rawVolumes = result['volumes'] as List<dynamic>? ?? const [];
+    final volumes = <List<Track>>[];
+
+    for (final disc in rawVolumes) {
+      if (disc is List<dynamic>) {
+        final discTracks = <Track>[];
+        for (final rawTrack in disc) {
+          if (rawTrack is Map<String, dynamic>) {
+            discTracks.add(
+              Track.fromJson(
+                rawTrack,
+                fallbackAlbumId: album.id,
+                fallbackAlbumTitle: album.title,
+                fallbackCoverUri: album.coverUri,
+              ),
+            );
+          }
+        }
+        if (discTracks.isNotEmpty) {
+          volumes.add(discTracks);
+        }
+      }
+    }
+
+    return AlbumDetails(album: album, volumes: volumes);
   }
 
   Future<Uri> getDirectStreamUrl(String trackId) async {

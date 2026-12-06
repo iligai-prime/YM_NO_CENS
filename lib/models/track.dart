@@ -47,7 +47,12 @@ class Track {
     return 'https://$replaced';
   }
 
-  factory Track.fromJson(Map<String, dynamic> json) {
+  factory Track.fromJson(
+    Map<String, dynamic> json, {
+    String? fallbackAlbumId,
+    String? fallbackAlbumTitle,
+    String? fallbackCoverUri,
+  }) {
     final rawId = json['id'] ?? json['realId'] ?? '';
     final id = '$rawId';
 
@@ -65,12 +70,14 @@ class Track {
 
     final albumId = firstAlbum != null && firstAlbum['id'] != null
         ? '${firstAlbum['id']}'
-        : null;
-    final albumTitle = (firstAlbum?['title'] as String?)?.trim();
+        : fallbackAlbumId;
+    final albumTitle =
+        (firstAlbum?['title'] as String?)?.trim() ?? fallbackAlbumTitle;
 
     final coverUri = (json['coverUri'] as String?) ??
         (json['ogImage'] as String?) ??
-        (firstAlbum?['coverUri'] as String?);
+        (firstAlbum?['coverUri'] as String?) ??
+        fallbackCoverUri;
 
     final durationRaw = json['durationMs'];
     final durationMs =
