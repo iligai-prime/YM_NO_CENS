@@ -7,6 +7,9 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ipa:
     name: Build Unsigned iOS IPA
@@ -67,13 +70,77 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Build unsigned iOS release
-        run: flutter build ios --release --no-codesign
+        run: |
+          flutter build ios --release --no-codesign \
+            --build-name="1.0.${{ github.run_number }}" \
+            --build-number="${{ github.run_number }}"
 
-      - name: Package IPA
+      - name: Package IPA & generate SideStore source.json
         run: |
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
           zip -r -y WaveMusic.ipa Payload
+
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" build/ios/iphoneos/Runner.app/Info.plist)
+          IPA_SIZE=$(stat -f%z WaveMusic.ipa)
+          VERSION="1.0.${{ github.run_number }}"
+          TAG="v${VERSION}"
+          ISO_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          python3 - <<EOF
+          import json
+
+          source = {
+              "name": "Wave Music",
+              "identifier": "com.personal.wave.source",
+              "subtitle": "Яндекс Музыка в стиле Apple Music + FkCensorData",
+              "description": "Персональный плеер Яндекс Музыки без сторис и баннеров, с базой FkCensorData (2600+ треков без цензуры и тексты песен).",
+              "website": "https://github.com/${{ github.repository }}",
+              "tintColor": "#FA243C",
+              "apps": [
+                  {
+                      "name": "Wave Music",
+                      "bundleIdentifier": "$BUNDLE_ID",
+                      "developerName": "${{ github.repository_owner }}",
+                      "subtitle": "Чистый плеер Яндекс Музыки без цензуры",
+                      "localizedDescription": "Плеер Яндекс Музыки в стиле Apple Music: Моя волна, Медиатека без лимитов, альбомы, страницы артистов, тексты песен и база FkCensorData (2600+ треков без цензуры).",
+                      "tintColor": "#FA243C",
+                      "category": "entertainment",
+                      "versions": [
+                          {
+                              "version": "$VERSION",
+                              "date": "$ISO_DATE",
+                              "localizedDescription": "Сборка #$VERSION с поддержкой FkCensorData и текстов без цензуры.",
+                              "downloadURL": "https://github.com/${{ github.repository }}/releases/download/$TAG/WaveMusic.ipa",
+                              "size": int("$IPA_SIZE")
+                          }
+                      ],
+                      "appPermissions": {
+                          "entitlements": [],
+                          "privacy": {}
+                      }
+                  }
+              ]
+          }
+
+          with open("source.json", "w", encoding="utf-8") as f:
+              json.dump(source, f, ensure_ascii=False, indent=2)
+          EOF
+
+          cat source.json
+
+      - name: Publish GitHub Release for SideStore
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Wave Music v1.0.${{ github.run_number }}
+          body: |
+            Сборка для SideStore / AltStore / Sideloadly.
+            Ссылка источника для SideStore:
+            `https://github.com/${{ github.repository }}/releases/latest/download/source.json`
+          files: |
+            WaveMusic.ipa
+            source.json
 
       - name: Upload WaveMusic.ipa artifact
         uses: actions/upload-artifact@v4
