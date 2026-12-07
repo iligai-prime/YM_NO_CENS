@@ -86,11 +86,24 @@ Future<void> _handleProxy(HttpRequest req, HttpClient client) async {
     for (final headerName in const [
       HttpHeaders.acceptRangesHeader,
       HttpHeaders.contentRangeHeader,
-      HttpHeaders.contentLengthHeader,
     ]) {
       final headerVal = upstreamResp.headers.value(headerName);
       if (headerVal != null && headerVal.isNotEmpty) {
         req.response.headers.set(headerName, headerVal);
+      }
+    }
+
+    // Only forward Content-Length if upstream was not gzip-decompressed by HttpClient,
+    // otherwise the compressed byte count truncates decompressed JSON like list_v2.json.
+    if (upstreamResp.compressionState ==
+        HttpClientResponseCompressionState.notCompressed) {
+      final contentLength =
+          upstreamResp.headers.value(HttpHeaders.contentLengthHeader);
+      if (contentLength != null && contentLength.isNotEmpty) {
+        req.response.headers.set(
+          HttpHeaders.contentLengthHeader,
+          contentLength,
+        );
       }
     }
 
