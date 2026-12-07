@@ -255,7 +255,7 @@ class _SearchScreenState extends State<SearchScreen> {
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 32),
                 child: Text(
-                  'Ищи треки, альбомы и исполнителей (включая скрытые треки из базы FckCensorData)',
+                  'Ищи треки, альбомы и исполнителей (включая скрытые треки из базы FkCensorData)',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppleMusicColors.textSecondary,

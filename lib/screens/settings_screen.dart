@@ -212,7 +212,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
-                          child: const Text('FckCensorData'),
+                          child: const Text('FkCensorData'),
                         ),
                       ],
                     ),

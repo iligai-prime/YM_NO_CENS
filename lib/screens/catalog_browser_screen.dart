@@ -101,7 +101,7 @@ class _CatalogBrowserScreenState extends State<CatalogBrowserScreen> {
       backgroundColor: AppleMusicColors.background,
       appBar: AppBar(
         title: Text(
-          'База FckCensorData (${_allCatalogTracks.length})',
+          'База FkCensorData (${_allCatalogTracks.length})',
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
         ),
       ),

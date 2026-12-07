@@ -87,6 +87,7 @@ class TrackMetadataOverride {
     this.artistRefs,
     this.coverUri,
     this.durationMs,
+    this.lyricsUrl,
   });
 
   final String? title;
@@ -95,6 +96,7 @@ class TrackMetadataOverride {
   final List<ArtistRef>? artistRefs;
   final String? coverUri;
   final int? durationMs;
+  final String? lyricsUrl;
 
   TrackMetadataOverride mergeWith(TrackMetadataOverride other) {
     return TrackMetadataOverride(
@@ -107,6 +109,7 @@ class TrackMetadataOverride {
           : other.artistRefs,
       coverUri: coverUri ?? other.coverUri,
       durationMs: durationMs ?? other.durationMs,
+      lyricsUrl: lyricsUrl ?? other.lyricsUrl,
     );
   }
 
@@ -116,6 +119,7 @@ class TrackMetadataOverride {
         'artists': artists,
         'coverUri': coverUri,
         'durationMs': durationMs,
+        'lyricsUrl': lyricsUrl,
       };
 
   factory TrackMetadataOverride.fromJson(Map<String, dynamic> json) {
@@ -126,6 +130,7 @@ class TrackMetadataOverride {
       artists: rawArtists?.whereType<String>().toList(growable: false),
       coverUri: json['coverUri'] as String?,
       durationMs: json['durationMs'] as int?,
+      lyricsUrl: json['lyricsUrl'] as String?,
     );
   }
 }

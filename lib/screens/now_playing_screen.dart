@@ -395,8 +395,26 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 
+  Future<({String? text, bool fromCatalog})> _loadLyrics(
+    YandexMusicApi api,
+    OverrideService overrides,
+    Track track, {
+    required bool forceYandex,
+  }) async {
+    if (!forceYandex) {
+      final catalogLyrics = await overrides.getCatalogLyrics(track);
+      if (catalogLyrics != null && catalogLyrics.isNotEmpty) {
+        return (text: catalogLyrics, fromCatalog: true);
+      }
+    }
+    final apiLyrics = await api.getTrackLyrics(track.id);
+    return (text: apiLyrics, fromCatalog: false);
+  }
+
   Future<void> _showLyricsSheet(BuildContext context, Track track) async {
     final api = context.read<YandexMusicApi>();
+    final overrides = context.read<OverrideService>();
+    final player = context.read<PlayerController>();
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppleMusicColors.surface,
@@ -408,13 +426,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         expand: false,
         initialChildSize: 0.65,
         maxChildSize: 0.9,
-        builder: (_, scrollController) => FutureBuilder<String?>(
-          future: api.getTrackLyrics(track.id),
+        builder: (_, scrollController) =>
+            FutureBuilder<({String? text, bool fromCatalog})>(
+          future: _loadLyrics(
+            api,
+            overrides,
+            player.currentTrack ?? track,
+            forceYandex: player.forceYandexForCurrent,
+          ),
           builder: (_, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CupertinoActivityIndicator());
             }
-            final lyrics = snapshot.data;
+            final result = snapshot.data;
+            final lyrics = result?.text;
+            final fromCatalog = result?.fromCatalog ?? false;
             return ListView(
               controller: scrollController,
               padding: const EdgeInsets.all(24),
@@ -429,10 +455,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  track.artistNames,
-                  style: const TextStyle(
+                  fromCatalog
+                      ? '${track.artistNames} • Без цензуры (FkCensorData)'
+                      : track.artistNames,
+                  style: TextStyle(
                     fontSize: 14,
-                    color: AppleMusicColors.textSecondary,
+                    color: fromCatalog
+                        ? AppleMusicColors.overrideAccent
+                        : AppleMusicColors.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 20),

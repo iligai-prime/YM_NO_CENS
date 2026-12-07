@@ -29,8 +29,10 @@ class OverrideService extends ChangeNotifier {
   OverrideService({http.Client? httpClient})
       : _client = httpClient ?? http.Client();
 
-  static const String defaultCatalogUrl =
+  static const String _legacyCatalogUrl =
       'https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/list_v2.json';
+  static const String defaultCatalogUrl =
+      'https://raw.githubusercontent.com/fcensor-data/FkCensorData/refs/heads/main/list_v2.json';
 
   static const String _overridesKey = 'track_overrides_v1';
   static const String _manualMetaKey = 'manual_track_meta_v1';
@@ -86,6 +88,7 @@ class OverrideService extends ChangeNotifier {
       _remoteCatalogUrl.trim().contains('{trackId}');
 
   bool get _isDefaultFckCensorCatalog =>
+      _remoteCatalogUrl.trim().contains('FkCensorData') ||
       _remoteCatalogUrl.trim().contains('FckCensorData');
 
   Future<void> init() async {
@@ -95,11 +98,16 @@ class OverrideService extends ChangeNotifier {
     final savedUrl = _prefs?.getString(_catalogUrlKey);
     final savedEnabled = _prefs?.getBool(_catalogEnabledKey);
 
-    if (savedUrl == null || (savedUrl.trim().isEmpty && savedEnabled != true)) {
+    if (savedUrl == null ||
+        (savedUrl.trim().isEmpty && savedEnabled != true) ||
+        savedUrl.trim() == _legacyCatalogUrl) {
       _remoteCatalogEnabled = true;
       _remoteCatalogUrl = defaultCatalogUrl;
       await _prefs?.setBool(_catalogEnabledKey, true);
       await _prefs?.setString(_catalogUrlKey, defaultCatalogUrl);
+      if (savedUrl?.trim() == _legacyCatalogUrl) {
+        await _prefs?.remove(_catalogCacheKey);
+      }
     } else {
       _remoteCatalogEnabled = savedEnabled ?? true;
       _remoteCatalogUrl = savedUrl;
@@ -772,6 +780,14 @@ class OverrideService extends ChangeNotifier {
     final durationMs = rawDur is int
         ? rawDur
         : (rawDur != null ? int.tryParse('$rawDur') : null);
+    final fckMeta = json['__fckCensor'];
+    final rawLyrics = fckMeta is Map<String, dynamic>
+        ? (fckMeta['lyrics'] as String?)?.trim()
+        : null;
+    final lyricsUrl = (rawLyrics != null && rawLyrics.isNotEmpty)
+        ? _ensureHttps(rawLyrics)
+        : null;
+
     return TrackMetadataOverride(
       title: (json['title'] as String?)?.trim(),
       version: (json['version'] as String?)?.trim(),
@@ -779,7 +795,56 @@ class OverrideService extends ChangeNotifier {
       artistRefs: parsedArtists.refs.isNotEmpty ? parsedArtists.refs : null,
       coverUri: (json['coverUri'] as String?)?.trim(),
       durationMs: durationMs,
+      lyricsUrl: lyricsUrl,
     );
+  }
+
+  /// Fetches uncensored lyrics from `FkCensorData` if available for [track],
+  /// stripping LRC timestamps (`[00:12.34]`) and metadata tags (`[ar:...]`).
+  Future<String?> getCatalogLyrics(Track track) async {
+    if (!_masterEnabled || !_remoteCatalogEnabled) return null;
+    String? url;
+    for (final id in track.candidateIds) {
+      final candidate = _trackMetadataOverrides[id]?.lyricsUrl;
+      if (candidate != null && candidate.isNotEmpty) {
+        url = candidate;
+        break;
+      }
+    }
+    if (url == null) return null;
+
+    try {
+      final response = await _client
+          .get(maybeProxyUri(Uri.parse(url)))
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return null;
+      }
+      final rawText = utf8.decode(response.bodyBytes);
+      final isLrc = url.split('?').first.toLowerCase().endsWith('.lrc');
+      final formatted = isLrc ? lrcToPlainText(rawText) : rawText.trim();
+      return formatted.isNotEmpty ? formatted : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  static String lrcToPlainText(String lrc) {
+    final lines = <String>[];
+    final tagRegex = RegExp(r'\[[^\]]*\]');
+    for (final raw in lrc.split('\n')) {
+      final trimmed = raw.trim();
+      final withoutTags = trimmed.replaceAll(tagRegex, '').trim();
+      if (withoutTags.isEmpty &&
+          trimmed.startsWith('[') &&
+          trimmed.contains(':') &&
+          !RegExp(r'^\[\d+:\d+').hasMatch(trimmed)) {
+        continue;
+      }
+      lines.add(withoutTags);
+    }
+    return lines.join('\n').trim();
   }
 
   AlbumMetadataOverride _parseAlbumMeta(Map<String, dynamic> json) {
@@ -968,7 +1033,7 @@ class OverrideService extends ChangeNotifier {
             altYandexTrackId: null,
             isOverridden: true,
             sourceLabel: _isDefaultFckCensorCatalog
-                ? 'Без цензуры (FckCensorData)'
+                ? 'Без цензуры (FkCensorData)'
                 : 'Внешний каталог',
           );
         }

@@ -190,5 +190,17 @@ void main() {
     expect(insertions!.tracks.first.releaseId, '142977153');
     expect(insertions.tracks.first.index, 2);
     expect(service.searchCatalogMetadataTrackIds('natura'), ['142977153']);
+
+    // LRC lyrics parsing (FkCensorData format):
+    const sampleLrc = '''
+[ar: Чиж & Co]
+[ti: Эрогенная зона]
+[00:12.34] Первая строка
+[00:15.00] Вторая строка
+''';
+    expect(
+      OverrideService.lrcToPlainText(sampleLrc),
+      'Первая строка\nВторая строка',
+    );
   });
 }
