@@ -1,10 +1,12 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../services/auth_controller.dart';
 import '../theme/apple_music_theme.dart';
+import 'yandex_oauth_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -35,6 +37,20 @@ class _LoginScreenState extends State<LoginScreen> {
     FocusScope.of(context).unfocus();
     final auth = context.read<AuthController>();
     await auth.signInWithToken(_tokenController.text);
+  }
+
+  Future<void> _signInViaYandexWebView() async {
+    FocusScope.of(context).unfocus();
+    final auth = context.read<AuthController>();
+    final token = await Navigator.of(context).push<String>(
+      CupertinoPageRoute<String>(
+        fullscreenDialog: true,
+        builder: (_) => const YandexOAuthScreen(),
+      ),
+    );
+    if (!mounted || token == null || token.trim().isEmpty) return;
+    _tokenController.text = token;
+    await auth.signInWithToken(token);
   }
 
   @override
@@ -102,6 +118,56 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 32),
+                  if (!kIsWeb) ...[
+                    SizedBox(
+                      height: 52,
+                      child: FilledButton.icon(
+                        onPressed:
+                            auth.isBusy ? null : _signInViaYandexWebView,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppleMusicColors.accent,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(CupertinoIcons.globe, size: 20),
+                        label: const Text(
+                          'Войти через Яндекс',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Divider(
+                            color: Colors.white.withValues(alpha: 0.12),
+                          ),
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text(
+                            'или по токену',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AppleMusicColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Divider(
+                            color: Colors.white.withValues(alpha: 0.12),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                  ],
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
