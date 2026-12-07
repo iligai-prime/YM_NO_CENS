@@ -25,6 +25,8 @@ class NowPlayingScreen extends StatefulWidget {
 
 class _NowPlayingScreenState extends State<NowPlayingScreen> {
   double? _draggingSeconds;
+  double _dragOffsetY = 0;
+  bool _isDraggingSheet = false;
 
   String _formatDuration(Duration d) {
     final totalSeconds = d.inSeconds.clamp(0, 86400);
@@ -64,9 +66,48 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         player.forceYandexForCurrent ||
         overrides.hasAnyAvailableOverrideForTrack(rawTrack);
 
-    return Scaffold(
-      backgroundColor: AppleMusicColors.background,
-      body: Stack(
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragStart: (_) {
+        setState(() => _isDraggingSheet = true);
+      },
+      onVerticalDragUpdate: (details) {
+        if (details.delta.dy > 0 || _dragOffsetY > 0) {
+          setState(() {
+            _dragOffsetY = (_dragOffsetY + details.delta.dy).clamp(0.0, 600.0);
+          });
+        }
+      },
+      onVerticalDragEnd: (details) {
+        final velocity = details.primaryVelocity ?? 0;
+        if (_dragOffsetY > 110 || velocity > 550) {
+          Navigator.of(context).pop();
+        } else {
+          setState(() {
+            _isDraggingSheet = false;
+            _dragOffsetY = 0;
+          });
+        }
+      },
+      onVerticalDragCancel: () {
+        setState(() {
+          _isDraggingSheet = false;
+          _dragOffsetY = 0;
+        });
+      },
+      child: AnimatedContainer(
+        duration: _isDraggingSheet
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(0, _dragOffsetY, 0),
+        child: ClipRRect(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(_dragOffsetY > 0 ? 28 : 0),
+          ),
+          child: Scaffold(
+            backgroundColor: AppleMusicColors.background,
+            body: Stack(
         fit: StackFit.expand,
         children: [
           if (coverUrl != null)
@@ -391,6 +432,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             ),
           ),
         ],
+      ),
+          ),
+        ),
       ),
     );
   }

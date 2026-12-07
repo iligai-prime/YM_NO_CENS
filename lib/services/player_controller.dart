@@ -31,6 +31,9 @@ class PlayerController extends ChangeNotifier {
     });
     _playSub = audioHandler.playingStream.listen((playing) {
       _isPlaying = playing;
+      if (playing && _isLoadingTrack) {
+        _isLoadingTrack = false;
+      }
       notifyListeners();
     });
   }

@@ -96,7 +96,9 @@ class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
       AudioSource.uri(uri),
       initialPosition: initialPosition,
     );
-    await _player.play();
+    // Do not await _player.play(): on iOS/Android just_audio's play() Future
+    // only completes when the track finishes or pauses.
+    unawaited(_player.play());
   }
 
   Future<void> playFile(
@@ -110,7 +112,7 @@ class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
       filePath,
       initialPosition: initialPosition,
     );
-    await _player.play();
+    unawaited(_player.play());
   }
 
   Future<void> setRepeatOne(bool enabled) async {
