@@ -156,6 +156,40 @@ class TrackOptionsSheet extends StatelessWidget {
                     },
                   ),
                   _SheetActionTile(
+                    icon: CupertinoIcons.text_insert,
+                    iconColor: AppleMusicColors.textPrimary,
+                    title: 'Играть следующим',
+                    subtitle: 'Поставить сразу после текущего трека',
+                    onTap: () {
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      Navigator.pop(context);
+                      player.playNext(track);
+                      messenger?.showSnackBar(
+                        SnackBar(
+                          content: Text('«${track.displayTitle}» заиграет следующим'),
+                          backgroundColor: AppleMusicColors.surfaceElevated,
+                        ),
+                      );
+                    },
+                  ),
+                  _SheetActionTile(
+                    icon: CupertinoIcons.text_append,
+                    iconColor: AppleMusicColors.textPrimary,
+                    title: 'Добавить в очередь',
+                    subtitle: 'В конец текущей очереди воспроизведения',
+                    onTap: () {
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      Navigator.pop(context);
+                      player.addToQueue(track);
+                      messenger?.showSnackBar(
+                        SnackBar(
+                          content: Text('«${track.displayTitle}» добавлен в очередь'),
+                          backgroundColor: AppleMusicColors.surfaceElevated,
+                        ),
+                      );
+                    },
+                  ),
+                  _SheetActionTile(
                     icon: isDownloaded
                         ? CupertinoIcons.checkmark_circle_fill
                         : CupertinoIcons.arrow_down_circle,

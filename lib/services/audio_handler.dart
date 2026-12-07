@@ -146,6 +146,17 @@ class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
     return true;
   }
 
+  Future<void> truncateAfterCurrent() async {
+    final playlist = _playlist;
+    final currentIdx = _player.currentIndex;
+    if (playlist == null || currentIdx == null) return;
+    final nextIdx = currentIdx + 1;
+    if (nextIdx < playlist.length) {
+      _playlistItems.removeRange(nextIdx, _playlistItems.length);
+      await playlist.removeRange(nextIdx, playlist.length);
+    }
+  }
+
   Future<void> seekToNextInNativeQueue() async {
     if (!hasNextInNativeQueue) return;
     _completedDispatched = false;

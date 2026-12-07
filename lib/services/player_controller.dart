@@ -168,6 +168,33 @@ class PlayerController extends ChangeNotifier {
     await _loadCurrentTrack();
   }
 
+  /// Inserts [track] right after the currently playing track.
+  Future<void> playNext(Track track) async {
+    if (_queue.isEmpty) {
+      await playTracks([track]);
+      return;
+    }
+    final insertIndex = (_currentIndex + 1).clamp(0, _queue.length);
+    _queue.insert(insertIndex, track);
+    notifyListeners();
+    await audioHandler.truncateAfterCurrent();
+    unawaited(_prefetchNextTracks(_loadGeneration));
+  }
+
+  /// Appends [track] to the end of the current playback queue.
+  Future<void> addToQueue(Track track) async {
+    if (_queue.isEmpty) {
+      await playTracks([track]);
+      return;
+    }
+    final wasLast = _currentIndex == _queue.length - 1;
+    _queue.add(track);
+    notifyListeners();
+    if (wasLast) {
+      unawaited(_prefetchNextTracks(_loadGeneration));
+    }
+  }
+
   Future<void> togglePlayPause() async {
     if (currentTrack == null) return;
     if (_isPlaying) {
