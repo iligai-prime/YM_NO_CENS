@@ -7,18 +7,24 @@ import 'package:just_audio/just_audio.dart';
 
 /// Integrates `just_audio` with iOS Lock Screen, Control Center, Dynamic Island,
 /// and headphone controls via `audio_service` and `audio_session`.
+/// Uses a native `ConcatenatingAudioSource` (`AVQueuePlayer` on iOS) so next
+/// tracks transition seamlessly even when the screen is locked.
 class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
   WaveAudioHandler() {
     _init();
   }
 
   final AudioPlayer _player = AudioPlayer();
+  ConcatenatingAudioSource? _playlist;
+  final List<MediaItem> _playlistItems = [];
+  bool _suppressIndexEvents = false;
   bool _completedDispatched = false;
   bool _playInterrupted = false;
 
   Future<void> Function()? onSkipToNext;
   Future<void> Function()? onSkipToPrevious;
   VoidCallback? onTrackCompleted;
+  void Function(int nativeIndex)? onNativeIndexChanged;
 
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<Duration?> get durationStream => _player.durationStream;
@@ -27,6 +33,10 @@ class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
   Duration get currentPosition => _player.position;
   Duration? get currentDuration => _player.duration;
   bool get isPlaying => _player.playing;
+
+  bool get hasNextInNativeQueue =>
+      _playlist != null &&
+      (_player.currentIndex ?? 0) + 1 < _playlist!.length;
 
   Future<void> _init() async {
     if (!kIsWeb) {
@@ -67,12 +77,32 @@ class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
             }
           }
         });
-      } catch (_) {
-        // Ignore session configuration issues on desktop platforms.
-      }
+      } catch (_) {}
     }
 
     _player.playbackEventStream.listen(_broadcastPlaybackState);
+
+    _player.currentIndexStream.listen((idx) {
+      if (_suppressIndexEvents || idx == null) return;
+      if (idx >= 0 && idx < _playlistItems.length) {
+        mediaItem.add(_playlistItems[idx]);
+        onNativeIndexChanged?.call(idx);
+      }
+    });
+
+    _player.durationStream.listen((dur) {
+      if (dur == null || dur <= Duration.zero) return;
+      final current = mediaItem.value;
+      if (current != null && current.duration != dur) {
+        final updated = current.copyWith(duration: dur);
+        mediaItem.add(updated);
+        final idx = _player.currentIndex;
+        if (idx != null && idx >= 0 && idx < _playlistItems.length) {
+          _playlistItems[idx] = updated;
+        }
+      }
+    });
+
     _player.processingStateStream.listen((state) {
       if (state == ProcessingState.completed) {
         if (!_completedDispatched) {
@@ -85,34 +115,44 @@ class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
     });
   }
 
-  Future<void> playUri(
-    Uri uri,
+  Future<void> setQueueAndPlay(
+    AudioSource source,
     MediaItem item, {
     Duration? initialPosition,
   }) async {
     _completedDispatched = false;
-    mediaItem.add(item);
-    await _player.setAudioSource(
-      AudioSource.uri(uri),
-      initialPosition: initialPosition,
-    );
-    // Do not await _player.play(): on iOS/Android just_audio's play() Future
-    // only completes when the track finishes or pauses.
+    _suppressIndexEvents = true;
+    try {
+      _playlistItems
+        ..clear()
+        ..add(item);
+      _playlist = ConcatenatingAudioSource(children: [source]);
+      mediaItem.add(item);
+      await _player.setAudioSource(
+        _playlist!,
+        initialPosition: initialPosition,
+      );
+    } finally {
+      _suppressIndexEvents = false;
+    }
     unawaited(_player.play());
   }
 
-  Future<void> playFile(
-    String filePath,
-    MediaItem item, {
-    Duration? initialPosition,
-  }) async {
+  Future<bool> appendToQueue(AudioSource source, MediaItem item) async {
+    final playlist = _playlist;
+    if (playlist == null) return false;
+    _playlistItems.add(item);
+    await playlist.add(source);
+    return true;
+  }
+
+  Future<void> seekToNextInNativeQueue() async {
+    if (!hasNextInNativeQueue) return;
     _completedDispatched = false;
-    mediaItem.add(item);
-    await _player.setFilePath(
-      filePath,
-      initialPosition: initialPosition,
-    );
-    unawaited(_player.play());
+    await _player.seekToNext();
+    if (!_player.playing) {
+      unawaited(_player.play());
+    }
   }
 
   Future<void> setRepeatOne(bool enabled) async {
@@ -145,7 +185,7 @@ class WaveAudioHandler extends BaseAudioHandler with SeekHandler {
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
-        queueIndex: 0,
+        queueIndex: _player.currentIndex ?? 0,
       ),
     );
   }

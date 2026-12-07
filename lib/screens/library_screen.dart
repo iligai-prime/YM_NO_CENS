@@ -6,6 +6,7 @@ import '../models/album.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
 import '../services/auth_controller.dart';
+import '../services/download_service.dart';
 import '../services/player_controller.dart';
 import '../services/yandex_music_api.dart';
 import '../theme/apple_music_theme.dart';
@@ -71,6 +72,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final player = context.read<PlayerController>();
+    final downloads = context.watch<DownloadService>();
+    final offlineTracks = downloads.downloadedTracks;
 
     return RefreshIndicator(
       color: AppleMusicColors.accent,
@@ -122,7 +125,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -134,7 +137,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -146,7 +149,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  3: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Офлайн',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -158,7 +173,64 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
           ),
-          if (_loading)
+          if (_segment == 3) ...[
+            if (offlineTracks.isEmpty)
+              const SliverFillRemaining(
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 32),
+                    child: Text(
+                      'Нет скачанных треков.\nНажмите «Скачать» в меню трека или «Скачать все» в «Любимых».',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppleMusicColors.textSecondary),
+                    ),
+                  ),
+                ),
+              )
+            else ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _ActionPillButton(
+                          icon: CupertinoIcons.play_fill,
+                          label: 'Слушать',
+                          onTap: () => player.playTracks(offlineTracks),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _ActionPillButton(
+                          icon: CupertinoIcons.shuffle,
+                          label: 'Перемешать',
+                          onTap: () => player.playTracks(
+                            offlineTracks,
+                            shuffle: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverList.builder(
+                itemCount: offlineTracks.length,
+                itemBuilder: (context, index) {
+                  final track = offlineTracks[index];
+                  return TrackTile(
+                    track: track,
+                    onTap: () => player.playTracks(
+                      offlineTracks,
+                      initialIndex: index,
+                    ),
+                  );
+                },
+              ),
+            ],
+          ]
+          else if (_loading)
             const SliverFillRemaining(
               child: Center(child: CupertinoActivityIndicator(radius: 14)),
             )
@@ -198,26 +270,80 @@ class _LibraryScreenState extends State<LibraryScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  child: Row(
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: _ActionPillButton(
-                          icon: CupertinoIcons.play_fill,
-                          label: 'Слушать',
-                          onTap: () => player.playTracks(_likedTracks),
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _ActionPillButton(
+                              icon: CupertinoIcons.play_fill,
+                              label: 'Слушать',
+                              onTap: () => player.playTracks(_likedTracks),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _ActionPillButton(
+                              icon: CupertinoIcons.shuffle,
+                              label: 'Перемешать',
+                              onTap: () => player.playTracks(
+                                _likedTracks,
+                                shuffle: true,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _ActionPillButton(
-                          icon: CupertinoIcons.shuffle,
-                          label: 'Перемешать',
-                          onTap: () => player.playTracks(
-                            _likedTracks,
-                            shuffle: true,
+                      const SizedBox(height: 10),
+                      if (downloads.isBatchDownloading)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppleMusicColors.surface,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              const CupertinoActivityIndicator(radius: 9),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Скачано ${downloads.batchCompleted} из ${downloads.batchTotal}',
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppleMusicColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              CupertinoButton(
+                                padding: EdgeInsets.zero,
+                                minimumSize: Size.zero,
+                                onPressed: downloads.cancelBatchDownload,
+                                child: const Text(
+                                  'Отмена',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppleMusicColors.accent,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        SizedBox(
+                          width: double.infinity,
+                          child: _ActionPillButton(
+                            icon: CupertinoIcons.arrow_down_circle,
+                            label: 'Скачать все',
+                            onTap: () => downloads.downloadAll(_likedTracks),
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ),

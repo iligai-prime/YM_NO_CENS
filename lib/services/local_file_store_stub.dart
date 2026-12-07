@@ -44,6 +44,32 @@ Future<({String? filePath, Uri? webUri})> prepareRemoteAudioForPlayback({
   return (filePath: null, webUri: maybeProxyUri(uri));
 }
 
+final Map<String, Uri> _sessionDownloadsCache = {};
+
+Future<String> savePermanentDownloadAudio({
+  required String trackId,
+  required Uint8List bytes,
+}) async {
+  final key = 'webdl:$trackId';
+  _sessionDownloadsCache[key] = Uri.dataFromBytes(
+    bytes,
+    mimeType: 'audio/mpeg',
+  );
+  return key;
+}
+
+Future<({String? filePath, Uri? webUri})> resolveDownloadedAudioLocation(
+  String storedValue,
+) async {
+  return (filePath: null, webUri: _sessionDownloadsCache[storedValue]);
+}
+
+Future<void> deleteDownloadedAudioFile(String storedValue) async {
+  _sessionDownloadsCache.remove(storedValue);
+}
+
+Future<Uint8List> readLocalFileBytes(String path) async => Uint8List(0);
+
 String _mimeForExtension(String ext) {
   return switch (ext.toLowerCase()) {
     'm4a' || 'aac' => 'audio/mp4',

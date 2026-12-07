@@ -89,6 +89,40 @@ Future<({String? filePath, Uri? webUri})> prepareRemoteAudioForPlayback({
   return (filePath: destFile.path, webUri: null);
 }
 
+/// Saves a downloaded audio file permanently in Documents/downloads/.
+Future<String> savePermanentDownloadAudio({
+  required String trackId,
+  required Uint8List bytes,
+}) async {
+  final docsDir = await getApplicationDocumentsDirectory();
+  final dlDir = Directory('${docsDir.path}/downloads');
+  if (!await dlDir.exists()) {
+    await dlDir.create(recursive: true);
+  }
+  final safeId = trackId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+  final ext = _sniffAudioExtension(bytes);
+  final destFile = File('${dlDir.path}/$safeId.$ext');
+  await destFile.writeAsBytes(bytes, flush: true);
+  return destFile.path;
+}
+
+/// Checks if a permanently downloaded audio file still exists on disk.
+Future<({String? filePath, Uri? webUri})> resolveDownloadedAudioLocation(
+  String storedValue,
+) async {
+  final file = File(storedValue);
+  if (await file.exists() && await file.length() > 0) {
+    return (filePath: storedValue, webUri: null);
+  }
+  return (filePath: null, webUri: null);
+}
+
+Future<void> deleteDownloadedAudioFile(String storedValue) async {
+  await deleteLocalOverride(storedValue);
+}
+
+Future<Uint8List> readLocalFileBytes(String path) => File(path).readAsBytes();
+
 String _sniffAudioExtension(Uint8List bytes) {
   if (bytes.length >= 8 &&
       bytes[4] == 0x66 &&

@@ -32,6 +32,7 @@ class YandexMusicApi {
 
   final http.Client _client;
   String _token = '';
+  final Map<String, ({Uri uri, DateTime fetchedAt})> _streamCache = {};
 
   void setToken(String token) {
     _token = token.trim();
@@ -304,6 +305,60 @@ class YandexMusicApi {
     return tracks;
   }
 
+  Future<void> addTracksToPlaylist(
+    int uid,
+    int kind,
+    List<Track> tracks,
+  ) async {
+    if (tracks.isEmpty) return;
+    final playlistData = await _get('/users/$uid/playlists/$kind');
+    final revision = playlistData is Map<String, dynamic>
+        ? (playlistData['revision'] as int?) ?? 1
+        : 1;
+
+    final diff = jsonEncode([
+      {
+        'op': 'insert',
+        'at': 0,
+        'tracks': tracks
+            .map(
+              (t) => {
+                'id': t.id,
+                if (t.albumId != null && t.albumId!.isNotEmpty)
+                  'albumId': t.albumId,
+              },
+            )
+            .toList(growable: false),
+      },
+    ]);
+
+    await _postForm(
+      '/users/$uid/playlists/$kind/change-relative',
+      body: {
+        'diff': diff,
+        'revision': '$revision',
+      },
+    );
+  }
+
+  Future<UserPlaylist> createPlaylist(
+    int uid,
+    String title, {
+    String visibility = 'private',
+  }) async {
+    final result = await _postForm(
+      '/users/$uid/playlists/create',
+      body: {
+        'title': title.trim(),
+        'visibility': visibility,
+      },
+    );
+    if (result is! Map<String, dynamic>) {
+      throw YandexApiException('Не удалось создать плейлист.');
+    }
+    return UserPlaylist.fromJson(result);
+  }
+
   Future<List<Track>> searchTracks(String query, {int page = 0}) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return [];
@@ -547,6 +602,13 @@ class YandexMusicApi {
   }
 
   Future<Uri> getDirectStreamUrl(String trackId) async {
+    final cached = _streamCache[trackId];
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) <
+            const Duration(minutes: 4)) {
+      return cached.uri;
+    }
+
     final infoResult = await _get('/tracks/$trackId/download-info');
     if (infoResult is! List<dynamic> || infoResult.isEmpty) {
       throw YandexApiException('Трек недоступен для воспроизведения.');
@@ -605,7 +667,9 @@ class YandexMusicApi {
 
     final cleanPath = path.startsWith('/') ? path.substring(1) : path;
     final sign = md5.convert(utf8.encode('$_signSalt$cleanPath$s')).toString();
-    return Uri.parse('https://$host/get-$codec/$sign/$ts$path');
+    final uri = Uri.parse('https://$host/get-$codec/$sign/$ts$path');
+    _streamCache[trackId] = (uri: uri, fetchedAt: DateTime.now());
+    return uri;
   }
 
   Future<String?> getTrackLyrics(String trackId) async {

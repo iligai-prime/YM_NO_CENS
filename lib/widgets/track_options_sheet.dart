@@ -5,11 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../models/playlist.dart';
 import '../models/track.dart';
 import '../screens/album_detail_screen.dart';
 import '../screens/artist_detail_screen.dart';
+import '../services/auth_controller.dart';
+import '../services/download_service.dart';
 import '../services/override_service.dart';
 import '../services/player_controller.dart';
+import '../services/yandex_music_api.dart';
 import '../theme/apple_music_theme.dart';
 import 'artwork_image.dart';
 
@@ -43,10 +47,13 @@ class TrackOptionsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final overrides = context.watch<OverrideService>();
     final player = context.watch<PlayerController>();
+    final downloads = context.watch<DownloadService>();
     final existing = overrides.getManualOverride(track.id);
     final existingMeta = overrides.getManualTrackMeta(track.id);
     final isLiked = player.isLiked(track.id);
     final isCurrentTrack = player.currentTrack?.id == track.id;
+    final isDownloaded = downloads.isDownloaded(track.id);
+    final isDownloading = downloads.isDownloading(track.id);
 
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -146,6 +153,66 @@ class TrackOptionsSheet extends StatelessWidget {
                     onTap: () {
                       player.toggleLike(track);
                       Navigator.pop(context);
+                    },
+                  ),
+                  _SheetActionTile(
+                    icon: isDownloaded
+                        ? CupertinoIcons.checkmark_circle_fill
+                        : CupertinoIcons.arrow_down_circle,
+                    iconColor: isDownloaded
+                        ? const Color(0xFF30D158)
+                        : AppleMusicColors.textPrimary,
+                    title: isDownloading
+                        ? 'Скачивается...'
+                        : (isDownloaded
+                              ? 'Удалить из скачанных'
+                              : 'Скачать трек'),
+                    subtitle: isDownloading
+                        ? 'Сохранение для офлайна'
+                        : (isDownloaded
+                              ? 'Трек сохранён офлайн'
+                              : 'Сохранить для прослушивания офлайн'),
+                    onTap: () {
+                      if (isDownloading) {
+                        Navigator.pop(context);
+                        return;
+                      }
+                      if (isDownloaded) {
+                        downloads.removeDownload(track.id);
+                        Navigator.pop(context);
+                        return;
+                      }
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      Navigator.pop(context);
+                      downloads.downloadTrack(track).catchError((Object e) {
+                        messenger?.showSnackBar(
+                          SnackBar(
+                            content: Text('Не удалось скачать: $e'),
+                            backgroundColor: AppleMusicColors.surfaceElevated,
+                          ),
+                        );
+                        return false;
+                      });
+                    },
+                  ),
+                  _SheetActionTile(
+                    icon: CupertinoIcons.text_badge_plus,
+                    iconColor: AppleMusicColors.textPrimary,
+                    title: 'Добавить в плейлист',
+                    subtitle: 'Выбрать плейлист или создать новый',
+                    onTap: () {
+                      final navigator = Navigator.of(context);
+                      final api = context.read<YandexMusicApi>();
+                      final auth = context.read<AuthController>();
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      navigator.pop();
+                      _showPlaylistPicker(
+                        navigator.context,
+                        track: track,
+                        api: api,
+                        auth: auth,
+                        messenger: messenger,
+                      );
                     },
                   ),
                   if (track.artistRefs.isNotEmpty)
@@ -503,6 +570,321 @@ class _SheetActionTile extends StatelessWidget {
             )
           : null,
       onTap: onTap,
+    );
+  }
+}
+
+Future<void> _showPlaylistPicker(
+  BuildContext context, {
+  required Track track,
+  required YandexMusicApi api,
+  required AuthController auth,
+  required ScaffoldMessengerState? messenger,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (_) => _PlaylistPickerSheet(
+      track: track,
+      api: api,
+      auth: auth,
+      messenger: messenger,
+    ),
+  );
+}
+
+class _PlaylistPickerSheet extends StatefulWidget {
+  const _PlaylistPickerSheet({
+    required this.track,
+    required this.api,
+    required this.auth,
+    required this.messenger,
+  });
+
+  final Track track;
+  final YandexMusicApi api;
+  final AuthController auth;
+  final ScaffoldMessengerState? messenger;
+
+  @override
+  State<_PlaylistPickerSheet> createState() => _PlaylistPickerSheetState();
+}
+
+class _PlaylistPickerSheetState extends State<_PlaylistPickerSheet> {
+  bool _loading = true;
+  bool _submitting = false;
+  String? _error;
+  List<UserPlaylist> _playlists = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPlaylists();
+  }
+
+  Future<void> _loadPlaylists() async {
+    final uid = widget.auth.account?.uid;
+    if (uid == null) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Войдите в аккаунт Яндекс Музыки';
+      });
+      return;
+    }
+    try {
+      final list = await widget.api.getUserPlaylists(uid);
+      if (!mounted) return;
+      setState(() {
+        _playlists = list;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = error.toString();
+      });
+    }
+  }
+
+  Future<void> _addToPlaylist(UserPlaylist playlist) async {
+    final uid = widget.auth.account?.uid;
+    if (uid == null || _submitting) return;
+    setState(() => _submitting = true);
+    try {
+      await widget.api.addTracksToPlaylist(
+        uid,
+        playlist.kind,
+        [widget.track],
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.messenger?.showSnackBar(
+        SnackBar(
+          content: Text('Добавлено в «${playlist.title}»'),
+          backgroundColor: AppleMusicColors.surfaceElevated,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = 'Не удалось добавить: $error';
+      });
+    }
+  }
+
+  Future<void> _createAndAdd() async {
+    final uid = widget.auth.account?.uid;
+    if (uid == null || _submitting) return;
+    final ctrl = TextEditingController();
+    final createdTitle = await showCupertinoDialog<String>(
+      context: context,
+      builder: (dialogContext) => CupertinoAlertDialog(
+        title: const Text('Новый плейлист'),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: CupertinoTextField(
+            controller: ctrl,
+            autofocus: true,
+            placeholder: 'Название плейлиста',
+            style: const TextStyle(color: AppleMusicColors.textPrimary),
+          ),
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Отмена'),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () {
+              final text = ctrl.text.trim();
+              if (text.isNotEmpty) {
+                Navigator.pop(dialogContext, text);
+              }
+            },
+            child: const Text('Создать'),
+          ),
+        ],
+      ),
+    );
+    if (createdTitle == null || createdTitle.isEmpty || !mounted) return;
+
+    setState(() => _submitting = true);
+    try {
+      final playlist = await widget.api.createPlaylist(uid, createdTitle);
+      await widget.api.addTracksToPlaylist(
+        uid,
+        playlist.kind,
+        [widget.track],
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.messenger?.showSnackBar(
+        SnackBar(
+          content: Text('Добавлено в «${playlist.title}»'),
+          backgroundColor: AppleMusicColors.surfaceElevated,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = 'Не удалось создать плейлист: $error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxHeight = MediaQuery.of(context).size.height * 0.72;
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+        child: Container(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          decoration: BoxDecoration(
+            color: AppleMusicColors.surfaceElevated.withValues(alpha: 0.94),
+            border: const Border(
+              top: BorderSide(color: AppleMusicColors.separator),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Добавить в плейлист',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: AppleMusicColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      if (_submitting)
+                        const CupertinoActivityIndicator(radius: 10),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  leading: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: AppleMusicColors.accent.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      CupertinoIcons.plus,
+                      color: AppleMusicColors.accent,
+                    ),
+                  ),
+                  title: const Text(
+                    'Новый плейлист',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppleMusicColors.accent,
+                    ),
+                  ),
+                  onTap: _submitting ? null : _createAndAdd,
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: AppleMusicColors.accent,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                if (_loading)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: CupertinoActivityIndicator(radius: 14),
+                  )
+                else if (_playlists.isEmpty && _error == null)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Плейлистов пока нет',
+                      style: TextStyle(color: AppleMusicColors.textSecondary),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _playlists.length,
+                      itemBuilder: (context, index) {
+                        final playlist = _playlists[index];
+                        return ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 2,
+                          ),
+                          leading: ArtworkImage(
+                            url: playlist.coverUrl(size: 100),
+                            size: 44,
+                            borderRadius: 8,
+                          ),
+                          title: Text(
+                            playlist.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w500,
+                              color: AppleMusicColors.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${playlist.trackCount} треков',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppleMusicColors.textSecondary,
+                            ),
+                          ),
+                          onTap: _submitting
+                              ? null
+                              : () => _addToPlaylist(playlist),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

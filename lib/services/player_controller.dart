@@ -2,24 +2,28 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
+import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
 import 'audio_handler.dart';
+import 'download_service.dart';
 import 'local_file_store.dart';
 import 'override_service.dart';
 import 'yandex_music_api.dart';
 
 /// Central playback state controller bridging Yandex Music API,
-/// Track Version Overrides, and the iOS background AudioHandler.
+/// Offline Downloads, FkCensorData Overrides, and native iOS `AVQueuePlayer`.
 class PlayerController extends ChangeNotifier {
   PlayerController({
     required this.api,
     required this.overrideService,
+    required this.downloadService,
     required this.audioHandler,
   }) {
     audioHandler.onSkipToNext = skipToNext;
     audioHandler.onSkipToPrevious = skipToPrevious;
     audioHandler.onTrackCompleted = _handleTrackCompleted;
+    audioHandler.onNativeIndexChanged = _handleNativeIndexChanged;
 
     _posSub = audioHandler.positionStream.listen((pos) {
       _position = pos;
@@ -40,6 +44,7 @@ class PlayerController extends ChangeNotifier {
 
   final YandexMusicApi api;
   final OverrideService overrideService;
+  final DownloadService downloadService;
   final WaveAudioHandler audioHandler;
 
   late final StreamSubscription<Duration> _posSub;
@@ -49,6 +54,10 @@ class PlayerController extends ChangeNotifier {
   int? _uid;
   List<Track> _queue = const [];
   int _currentIndex = -1;
+  int _nativeBaseQueueIndex = 0;
+  int _loadGeneration = 0;
+  final Set<int> _enqueuedQueueIndices = {};
+
   bool _isMyWaveMode = false;
   String? _currentWaveBatchId;
   bool _isFetchingWaveTail = false;
@@ -101,9 +110,7 @@ class PlayerController extends ChangeNotifier {
     try {
       _likedTrackIds = await api.getLikedTrackIds(uid);
       notifyListeners();
-    } catch (_) {
-      // Keep previous likes on transient network error.
-    }
+    } catch (_) {}
   }
 
   Future<void> startMyWave() async {
@@ -193,6 +200,11 @@ class PlayerController extends ChangeNotifier {
       ));
     }
 
+    if (audioHandler.hasNextInNativeQueue && !_forceYandexForCurrent) {
+      await audioHandler.seekToNextInNativeQueue();
+      return;
+    }
+
     if (_currentIndex + 1 < _queue.length) {
       _currentIndex++;
       await _loadCurrentTrack();
@@ -221,8 +233,6 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
-  /// Switches the active track instantaneously between the user's override
-  /// (older/original version) and the standard Yandex Music stream.
   Future<void> toggleSourceForCurrentTrack() async {
     if (currentTrack == null) return;
     final resumePosition = _position;
@@ -268,7 +278,6 @@ class PlayerController extends ChangeNotifier {
         ));
       }
     } catch (_) {
-      // Revert optimistic update on failure.
       if (wasLiked) {
         _likedTrackIds.add(track.id);
       } else {
@@ -276,6 +285,51 @@ class PlayerController extends ChangeNotifier {
       }
       notifyListeners();
     }
+  }
+
+  /// Fired when iOS native `AVQueuePlayer` automatically advances to the next
+  /// pre-enqueued track (including on the Lock Screen!).
+  void _handleNativeIndexChanged(int nativeIdx) {
+    final targetQueueIndex = _nativeBaseQueueIndex + nativeIdx;
+    if (targetQueueIndex < 0 ||
+        targetQueueIndex >= _queue.length ||
+        targetQueueIndex == _currentIndex) {
+      return;
+    }
+
+    final finishedTrack = currentTrack;
+    if (_isMyWaveMode && _currentWaveBatchId != null && finishedTrack != null) {
+      unawaited(api.sendWaveFeedback(
+        batchId: _currentWaveBatchId!,
+        type: 'trackFinished',
+        trackId: finishedTrack.fullId,
+        totalPlayedSeconds: duration.inMilliseconds / 1000.0,
+      ));
+    }
+
+    _currentIndex = targetQueueIndex;
+    _forceYandexForCurrent = false;
+    _position = Duration.zero;
+    _isLoadingTrack = false;
+
+    final newTrack = currentTrack!;
+    _isCurrentTrackOverridden =
+        overrideService.hasAnyAvailableOverrideForTrack(newTrack);
+    _currentSourceLabel = _isCurrentTrackOverridden
+        ? 'Без цензуры (FkCensorData)'
+        : 'Яндекс Музыка';
+    notifyListeners();
+
+    if (_isMyWaveMode && _currentWaveBatchId != null) {
+      unawaited(api.sendWaveFeedback(
+        batchId: _currentWaveBatchId!,
+        type: 'trackStarted',
+        trackId: newTrack.fullId,
+      ));
+    }
+
+    _maybePrefetchWave();
+    unawaited(_prefetchNextTracks(_loadGeneration));
   }
 
   void _handleTrackCompleted() {
@@ -300,6 +354,97 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
+  Future<
+      ({
+        AudioSource source,
+        MediaItem item,
+        bool isOverridden,
+        String sourceLabel,
+      })> _resolveAudioSourceForTrack(
+    Track track, {
+    bool forceOriginalYandex = false,
+  }) async {
+    final displayTrack = forceOriginalYandex
+        ? track
+        : overrideService.applyTrackMetadata(track);
+
+    final coverUrlStr = displayTrack.coverUrl(size: 600);
+    final mediaItem = MediaItem(
+      id: track.id,
+      title: displayTrack.displayTitle,
+      artist: displayTrack.artistNames,
+      album: displayTrack.albumTitle ?? '',
+      duration: displayTrack.duration,
+      artUri: coverUrlStr != null ? Uri.tryParse(coverUrlStr) : null,
+    );
+
+    if (!forceOriginalYandex) {
+      final offline = await downloadService.resolveOfflineAudio(track.id);
+      if (offline.filePath != null) {
+        return (
+          source: AudioSource.file(offline.filePath!),
+          item: mediaItem,
+          isOverridden:
+              overrideService.hasAnyAvailableOverrideForTrack(track),
+          sourceLabel: 'Скачано (Офлайн)',
+        );
+      }
+      if (offline.webUri != null) {
+        return (
+          source: AudioSource.uri(offline.webUri!),
+          item: mediaItem,
+          isOverridden:
+              overrideService.hasAnyAvailableOverrideForTrack(track),
+          sourceLabel: 'Скачано (Офлайн)',
+        );
+      }
+    }
+
+    final resolved = await overrideService.resolveOverrideForTrack(
+      track,
+      forceOriginalYandex: forceOriginalYandex,
+    );
+
+    if (resolved.filePath != null) {
+      return (
+        source: AudioSource.file(resolved.filePath!),
+        item: mediaItem,
+        isOverridden: resolved.isOverridden,
+        sourceLabel: resolved.sourceLabel,
+      );
+    }
+
+    if (resolved.uri != null) {
+      final prepared = await prepareRemoteAudioForPlayback(
+        trackId: track.id,
+        uri: resolved.uri!,
+      );
+      if (prepared.filePath != null) {
+        return (
+          source: AudioSource.file(prepared.filePath!),
+          item: mediaItem,
+          isOverridden: resolved.isOverridden,
+          sourceLabel: resolved.sourceLabel,
+        );
+      }
+      return (
+        source: AudioSource.uri(prepared.webUri!),
+        item: mediaItem,
+        isOverridden: resolved.isOverridden,
+        sourceLabel: resolved.sourceLabel,
+      );
+    }
+
+    final targetTrackId = resolved.altYandexTrackId ?? track.id;
+    final streamUri = await api.getDirectStreamUrl(targetTrackId);
+    return (
+      source: AudioSource.uri(streamUri),
+      item: mediaItem,
+      isOverridden: resolved.isOverridden,
+      sourceLabel: resolved.sourceLabel,
+    );
+  }
+
   Future<void> _loadCurrentTrack({
     Duration? initialPosition,
     bool resetForceFlag = true,
@@ -307,6 +452,7 @@ class PlayerController extends ChangeNotifier {
     final track = currentTrack;
     if (track == null) return;
 
+    final gen = ++_loadGeneration;
     if (resetForceFlag) {
       _forceYandexForCurrent = false;
     }
@@ -319,61 +465,26 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final resolved = await overrideService.resolveOverrideForTrack(
+      final resolved = await _resolveAudioSourceForTrack(
         track,
         forceOriginalYandex: _forceYandexForCurrent,
       );
+      if (gen != _loadGeneration) return;
 
       _isCurrentTrackOverridden = resolved.isOverridden;
       _currentSourceLabel = resolved.sourceLabel;
 
-      final displayTrack = _forceYandexForCurrent
-          ? track
-          : overrideService.applyTrackMetadata(track);
+      _nativeBaseQueueIndex = _currentIndex;
+      _enqueuedQueueIndices
+        ..clear()
+        ..add(_currentIndex);
 
-      final coverUrlStr = displayTrack.coverUrl(size: 600);
-      final mediaItem = MediaItem(
-        id: track.id,
-        title: displayTrack.displayTitle,
-        artist: displayTrack.artistNames,
-        album: displayTrack.albumTitle ?? '',
-        duration: displayTrack.duration,
-        artUri: coverUrlStr != null ? Uri.tryParse(coverUrlStr) : null,
+      await audioHandler.setQueueAndPlay(
+        resolved.source,
+        resolved.item,
+        initialPosition: initialPosition,
       );
-
-      if (resolved.filePath != null) {
-        await audioHandler.playFile(
-          resolved.filePath!,
-          mediaItem,
-          initialPosition: initialPosition,
-        );
-      } else if (resolved.uri != null) {
-        final prepared = await prepareRemoteAudioForPlayback(
-          trackId: track.id,
-          uri: resolved.uri!,
-        );
-        if (prepared.filePath != null) {
-          await audioHandler.playFile(
-            prepared.filePath!,
-            mediaItem,
-            initialPosition: initialPosition,
-          );
-        } else if (prepared.webUri != null) {
-          await audioHandler.playUri(
-            prepared.webUri!,
-            mediaItem,
-            initialPosition: initialPosition,
-          );
-        }
-      } else {
-        final targetTrackId = resolved.altYandexTrackId ?? track.id;
-        final streamUri = await api.getDirectStreamUrl(targetTrackId);
-        await audioHandler.playUri(
-          streamUri,
-          mediaItem,
-          initialPosition: initialPosition,
-        );
-      }
+      if (gen != _loadGeneration) return;
 
       if (_isMyWaveMode && _currentWaveBatchId != null) {
         unawaited(api.sendWaveFeedback(
@@ -382,11 +493,43 @@ class PlayerController extends ChangeNotifier {
           trackId: track.fullId,
         ));
       }
+
+      unawaited(_prefetchNextTracks(gen));
     } catch (e) {
-      _errorMessage = 'Не удалось воспроизвести "${track.title}": $e';
+      if (gen == _loadGeneration) {
+        _errorMessage = 'Не удалось воспроизвести "${track.title}": $e';
+      }
     } finally {
-      _isLoadingTrack = false;
-      notifyListeners();
+      if (gen == _loadGeneration) {
+        _isLoadingTrack = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Pre-resolves the next 2 tracks and appends the immediate next track to
+  /// iOS `AVQueuePlayer` so Lock Screen transitions & skips are instantaneous.
+  Future<void> _prefetchNextTracks(int gen) async {
+    for (final offset in const [1, 2]) {
+      if (gen != _loadGeneration) return;
+      final nextIdx = _currentIndex + offset;
+      if (nextIdx >= _queue.length) {
+        _maybePrefetchWave();
+        break;
+      }
+      if (_enqueuedQueueIndices.contains(nextIdx)) continue;
+
+      try {
+        final resolved = await _resolveAudioSourceForTrack(_queue[nextIdx]);
+        if (gen != _loadGeneration) return;
+        if (nextIdx == _currentIndex + 1 ||
+            (_enqueuedQueueIndices.contains(nextIdx - 1) && offset == 2)) {
+          await audioHandler.appendToQueue(resolved.source, resolved.item);
+          _enqueuedQueueIndices.add(nextIdx);
+        }
+      } catch (_) {
+        // Ignore silent prefetch errors.
+      }
     }
   }
 
@@ -409,10 +552,11 @@ class PlayerController extends ChangeNotifier {
         if (advanceAfter && _currentIndex + 1 < _queue.length) {
           _currentIndex++;
           await _loadCurrentTrack();
+        } else {
+          unawaited(_prefetchNextTracks(_loadGeneration));
         }
       }
     } catch (_) {
-      // Ignore silent background prefetch errors.
     } finally {
       _isFetchingWaveTail = false;
     }

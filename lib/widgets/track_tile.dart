@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/track.dart';
+import '../services/download_service.dart';
 import '../services/override_service.dart';
 import '../services/player_controller.dart';
 import '../theme/apple_music_theme.dart';
@@ -27,9 +28,12 @@ class TrackTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final player = context.watch<PlayerController>();
     final overrides = context.watch<OverrideService>();
+    final downloads = context.watch<DownloadService>();
     final displayTrack = overrides.applyTrackMetadata(track);
     final isCurrent = player.currentTrack?.id == track.id;
     final hasOverride = overrides.hasAnyAvailableOverrideForTrack(track);
+    final isDownloaded = downloads.isDownloaded(track.id);
+    final isDownloading = downloads.isDownloading(track.id);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -134,6 +138,17 @@ class TrackTile extends StatelessWidget {
                                   color: AppleMusicColors.overrideAccent,
                                 ),
                               ),
+                            ),
+                          ],
+                          if (isDownloading) ...[
+                            const SizedBox(width: 6),
+                            const CupertinoActivityIndicator(radius: 6),
+                          ] else if (isDownloaded) ...[
+                            const SizedBox(width: 6),
+                            const Icon(
+                              CupertinoIcons.arrow_down_circle_fill,
+                              size: 13.5,
+                              color: AppleMusicColors.overrideAccent,
                             ),
                           ],
                         ],

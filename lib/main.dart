@@ -2,12 +2,14 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
 import 'services/audio_handler.dart';
 import 'services/auth_controller.dart';
+import 'services/download_service.dart';
 import 'services/override_service.dart';
 import 'services/player_controller.dart';
 import 'services/yandex_music_api.dart';
@@ -15,6 +17,9 @@ import 'theme/apple_music_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+  ]);
 
   final WaveAudioHandler audioHandler;
   if (kIsWeb) {
@@ -34,10 +39,17 @@ Future<void> main() async {
   final overrideService = OverrideService();
   await overrideService.init();
 
+  final downloadService = DownloadService(
+    api: api,
+    overrideService: overrideService,
+  );
+  await downloadService.init();
+
   final authController = AuthController(api: api);
   final playerController = PlayerController(
     api: api,
     overrideService: overrideService,
+    downloadService: downloadService,
     audioHandler: audioHandler,
   );
 
@@ -55,6 +67,7 @@ Future<void> main() async {
       providers: [
         Provider<YandexMusicApi>.value(value: api),
         ChangeNotifierProvider<OverrideService>.value(value: overrideService),
+        ChangeNotifierProvider<DownloadService>.value(value: downloadService),
         ChangeNotifierProvider<AuthController>.value(value: authController),
         ChangeNotifierProvider<PlayerController>.value(value: playerController),
       ],
