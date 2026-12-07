@@ -95,6 +95,7 @@ jobs:
               "identifier": "com.personal.wave.source",
               "subtitle": "Яндекс Музыка в стиле Apple Music + FkCensorData",
               "description": "Персональный плеер Яндекс Музыки без сторис и баннеров, с базой FkCensorData (2600+ треков без цензуры и тексты песен).",
+              "iconURL": "https://raw.githubusercontent.com/${{ github.repository }}/main/assets/icon.png",
               "website": "https://github.com/${{ github.repository }}",
               "tintColor": "#FA243C",
               "apps": [
@@ -104,6 +105,7 @@ jobs:
                       "developerName": "${{ github.repository_owner }}",
                       "subtitle": "Чистый плеер Яндекс Музыки без цензуры",
                       "localizedDescription": "Плеер Яндекс Музыки в стиле Apple Music: Моя волна, Медиатека без лимитов, альбомы, страницы артистов, тексты песен и база FkCensorData (2600+ треков без цензуры).",
+                      "iconURL": "https://raw.githubusercontent.com/${{ github.repository }}/main/assets/icon.png",
                       "tintColor": "#FA243C",
                       "category": "entertainment",
                       "versions": [
