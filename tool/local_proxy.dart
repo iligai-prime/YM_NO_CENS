@@ -2,29 +2,41 @@ import 'dart:async';
 import 'dart:io';
 
 /// Local server on 127.0.0.1:8787 that:
-/// 1) Serves the compiled `build/web` Wave Music player UI for instant PC use
+/// 1) Serves the compiled `build/web` Wave Music player UI for instant PC/Mac use
 /// 2) Proxies `/proxy?url=...` requests to Yandex Music API, CDN, and raw
 ///    uncensored audio overrides (with Range seeking and Content-Type sniffing).
 Future<void> main() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 8787);
   final client = HttpClient()..autoUncompress = true;
-  stdout.writeln('Wave Music PC server running at http://127.0.0.1:8787');
+  stdout.writeln('Wave Music local server running at http://127.0.0.1:8787');
 
   await for (final HttpRequest req in server) {
+    unawaited(_handleRequest(req, client));
+  }
+}
+
+Future<void> _handleRequest(HttpRequest req, HttpClient client) async {
+  try {
     _setCorsHeaders(req.response);
 
     if (req.method == 'OPTIONS') {
       req.response.statusCode = HttpStatus.noContent;
       await req.response.close();
-      continue;
+      return;
     }
 
     if (req.uri.path == '/proxy') {
       await _handleProxy(req, client);
-      continue;
+      return;
     }
 
     await _serveStaticWebFile(req);
+  } catch (_) {
+    try {
+      await req.response.close();
+    } catch (_) {
+      // Client disconnected mid-stream.
+    }
   }
 }
 
@@ -39,6 +51,7 @@ Future<void> _handleProxy(HttpRequest req, HttpClient client) async {
     return;
   }
 
+  var headersSent = false;
   try {
     final upstreamReq = await client.openUrl(req.method, targetUri);
     upstreamReq.followRedirects = true;
@@ -92,38 +105,54 @@ Future<void> _handleProxy(HttpRequest req, HttpClient client) async {
         HttpHeaders.contentTypeHeader,
         respContentType,
       );
+      headersSent = true;
       await req.response.addStream(upstreamResp);
       await req.response.close();
       return;
     }
 
     final iterator = StreamIterator<List<int>>(upstreamResp);
-    if (await iterator.moveNext()) {
-      final firstChunk = iterator.current;
-      final sniffed = _sniffAudioMime(
-        firstChunk,
-        targetPath: targetUri.path,
-      );
-      req.response.headers.set(
-        HttpHeaders.contentTypeHeader,
-        sniffed ?? respContentType ?? 'application/octet-stream',
-      );
-      req.response.add(firstChunk);
-      while (await iterator.moveNext()) {
-        req.response.add(iterator.current);
+    try {
+      if (await iterator.moveNext()) {
+        final firstChunk = iterator.current;
+        final sniffed = _sniffAudioMime(
+          firstChunk,
+          targetPath: targetUri.path,
+        );
+        req.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          sniffed ?? respContentType ?? 'application/octet-stream',
+        );
+        headersSent = true;
+        req.response.add(firstChunk);
+        while (await iterator.moveNext()) {
+          req.response.add(iterator.current);
+        }
+      } else if (respContentType != null && respContentType.isNotEmpty) {
+        req.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          respContentType,
+        );
       }
-    } else if (respContentType != null && respContentType.isNotEmpty) {
-      req.response.headers.set(
-        HttpHeaders.contentTypeHeader,
-        respContentType,
-      );
+    } finally {
+      await iterator.cancel();
     }
 
     await req.response.close();
   } catch (e) {
-    req.response.statusCode = HttpStatus.badGateway;
-    req.response.write('Proxy error: $e');
-    await req.response.close();
+    if (!headersSent) {
+      try {
+        req.response.statusCode = HttpStatus.badGateway;
+        req.response.write('Proxy error: $e');
+      } catch (_) {
+        // Ignore if headers were already committed.
+      }
+    }
+    try {
+      await req.response.close();
+    } catch (_) {
+      // Ignore client abort on Range/audio scrub.
+    }
   }
 }
 
