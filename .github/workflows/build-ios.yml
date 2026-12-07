@@ -26,15 +26,22 @@ jobs:
         run: |
           flutter create --org com.personal.wave --project-name wave_player --platforms ios .
 
+      - name: Install dependencies
+        run: flutter pub get
+
       - name: Configure iOS deployment target & Info.plist
         run: |
           PLIST="ios/Runner/Info.plist"
           PODFILE="ios/Podfile"
           PBXPROJ="ios/Runner.xcodeproj/project.pbxproj"
 
-          sed -i '' "s/# platform :ios, '[0-9.]*'/platform :ios, '14.0'/" "$PODFILE"
-          sed -i '' "s/platform :ios, '[0-9.]*'/platform :ios, '14.0'/" "$PODFILE"
-          sed -i '' "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 14.0;/g" "$PBXPROJ"
+          if [ -f "$PODFILE" ]; then
+            sed -i '' "s/# platform :ios, '[0-9.]*'/platform :ios, '14.0'/" "$PODFILE"
+            sed -i '' "s/platform :ios, '[0-9.]*'/platform :ios, '14.0'/" "$PODFILE"
+          fi
+          if [ -f "$PBXPROJ" ]; then
+            sed -i '' "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 14.0;/g" "$PBXPROJ"
+          fi
 
           /usr/libexec/PlistBuddy -c "Delete :CFBundleDisplayName" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Wave Music" "$PLIST"
@@ -52,9 +59,6 @@ jobs:
 
           /usr/libexec/PlistBuddy -c "Delete :LSSupportsOpeningDocumentsInPlace" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
-
-      - name: Install dependencies
-        run: flutter pub get
 
       - name: Run unit tests
         run: flutter test
