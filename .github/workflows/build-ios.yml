@@ -47,7 +47,9 @@ jobs:
           fi
 
           /usr/libexec/PlistBuddy -c "Delete :CFBundleDisplayName" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Wave Music" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string bETKA" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleName" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleName string bETKA" "$PLIST"
 
           /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
@@ -99,7 +101,7 @@ jobs:
           import json
 
           source = {
-              "name": "Wave Music",
+              "name": "bETKA",
               "identifier": "com.personal.wave.source",
               "subtitle": "Яндекс Музыка в стиле Apple Music + FkCensorData",
               "description": "Персональный плеер Яндекс Музыки без сторис и баннеров, с базой FkCensorData (2600+ треков без цензуры и тексты песен).",
@@ -108,7 +110,7 @@ jobs:
               "tintColor": "#FA243C",
               "apps": [
                   {
-                      "name": "Wave Music",
+                      "name": "bETKA",
                       "bundleIdentifier": "$BUNDLE_ID",
                       "developerName": "${{ github.repository_owner }}",
                       "subtitle": "Чистый плеер Яндекс Музыки без цензуры",
@@ -143,7 +145,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Wave Music v1.0.${{ github.run_number }}
+          name: bETKA v1.0.${{ github.run_number }}
           body: |
             Сборка для SideStore / AltStore / Sideloadly.
             Ссылка источника для SideStore:

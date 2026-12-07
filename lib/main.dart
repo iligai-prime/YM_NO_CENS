@@ -29,7 +29,7 @@ Future<void> main() async {
       builder: WaveAudioHandler.new,
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'com.personal.wave.audio',
-        androidNotificationChannelName: 'Wave Music',
+        androidNotificationChannelName: 'bETKA',
         androidNotificationOngoing: true,
       ),
     );
@@ -84,7 +84,7 @@ class WaveMusicApp extends StatelessWidget {
     final auth = context.watch<AuthController>();
 
     return MaterialApp(
-      title: 'Wave Music',
+      title: 'bETKA',
       debugShowCheckedModeBanner: false,
       theme: buildAppleMusicTheme(),
       builder: (context, child) {

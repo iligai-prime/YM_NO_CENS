@@ -98,7 +98,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 28),
                   const Text(
-                    'Wave Music',
+                    'bETKA',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 32,
