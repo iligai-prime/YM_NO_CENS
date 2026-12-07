@@ -410,7 +410,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         globalIndex++;
 
         final isCurrent = player.currentTrack?.id == track.id;
-        final hasOverride = overrides.hasAnyAvailableOverride(track.id);
+        final hasOverride =
+            overrides.hasAnyAvailableOverrideForTrack(discTracks[trackIdx]);
         final showArtist = track.artistNames != albumArtist;
 
         widgets.add(

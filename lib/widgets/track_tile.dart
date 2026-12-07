@@ -29,7 +29,7 @@ class TrackTile extends StatelessWidget {
     final overrides = context.watch<OverrideService>();
     final displayTrack = overrides.applyTrackMetadata(track);
     final isCurrent = player.currentTrack?.id == track.id;
-    final hasOverride = overrides.hasAnyAvailableOverride(track.id);
+    final hasOverride = overrides.hasAnyAvailableOverrideForTrack(track);
 
     return Column(
       mainAxisSize: MainAxisSize.min,

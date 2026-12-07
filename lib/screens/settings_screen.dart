@@ -6,6 +6,7 @@ import '../services/auth_controller.dart';
 import '../services/override_service.dart';
 import '../services/player_controller.dart';
 import '../theme/apple_music_theme.dart';
+import 'catalog_browser_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -234,6 +235,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         style: const TextStyle(
                           color: AppleMusicColors.overrideAccent,
                           fontSize: 12.5,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            CupertinoPageRoute<void>(
+                              builder: (_) => const CatalogBrowserScreen(),
+                            ),
+                          );
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppleMusicColors.overrideAccent
+                              .withValues(alpha: 0.16),
+                          foregroundColor: AppleMusicColors.overrideAccent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: const Icon(CupertinoIcons.music_note_list, size: 18),
+                        label: Text(
+                          'Открыть всю базу замен (${overrides.allCatalogTrackIds.length})',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
                     ],

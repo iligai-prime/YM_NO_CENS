@@ -5,12 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/album.dart';
+import '../models/artist.dart';
 import '../models/track.dart';
+import '../services/override_service.dart';
 import '../services/player_controller.dart';
 import '../services/yandex_music_api.dart';
 import '../theme/apple_music_theme.dart';
 import '../widgets/album_grid.dart';
+import '../widgets/artwork_image.dart';
 import '../widgets/track_tile.dart';
+import 'artist_detail_screen.dart';
 import 'settings_screen.dart';
 
 class SearchScreen extends StatefulWidget {
@@ -28,6 +32,7 @@ class _SearchScreenState extends State<SearchScreen> {
   String? _error;
   List<Track> _tracks = const [];
   List<Album> _albums = const [];
+  List<Artist> _artists = const [];
 
   @override
   void dispose() {
@@ -50,6 +55,7 @@ class _SearchScreenState extends State<SearchScreen> {
       setState(() {
         _tracks = const [];
         _albums = const [];
+        _artists = const [];
         _loading = false;
         _error = null;
       });
@@ -63,11 +69,32 @@ class _SearchScreenState extends State<SearchScreen> {
 
     try {
       final api = context.read<YandexMusicApi>();
+      final overrides = context.read<OverrideService>();
       final result = await api.searchAll(trimmed);
+
+      var tracks = List<Track>.from(result.tracks);
+
+      // Inject hidden/censored tracks from FckCensorData matching the query
+      // even when Yandex Search hides them!
+      final catalogMatchedIds = overrides.searchCatalogMetadataTrackIds(trimmed);
+      if (catalogMatchedIds.isNotEmpty) {
+        final presentIds = tracks.map((t) => t.id).toSet();
+        final missingIds = catalogMatchedIds
+            .where((id) => !presentIds.contains(id))
+            .toList(growable: false);
+        if (missingIds.isNotEmpty) {
+          try {
+            final hiddenFetched = await api.getTracksByIds(missingIds);
+            tracks = [...hiddenFetched, ...tracks];
+          } catch (_) {}
+        }
+      }
+
       if (!mounted) return;
       setState(() {
-        _tracks = result.tracks;
+        _tracks = tracks;
         _albums = result.albums;
+        _artists = result.artists;
         _loading = false;
       });
     } catch (e) {
@@ -82,6 +109,7 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final player = context.read<PlayerController>();
+    final overrides = context.watch<OverrideService>();
 
     return CustomScrollView(
       slivers: [
@@ -176,7 +204,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     child: Text(
                       'Треки',
                       style: TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -186,7 +214,17 @@ class _SearchScreenState extends State<SearchScreen> {
                     child: Text(
                       'Альбомы',
                       style: TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  2: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 7),
+                    child: Text(
+                      'Артисты',
+                      style: TextStyle(
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -217,7 +255,7 @@ class _SearchScreenState extends State<SearchScreen> {
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 32),
                 child: Text(
-                  'Найди любой трек или альбом, чтобы послушать или подменить трек на оригинальную версию',
+                  'Ищи треки, альбомы и исполнителей (включая скрытые треки из базы FckCensorData)',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppleMusicColors.textSecondary,
@@ -255,7 +293,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 childCount: _tracks.length,
               ),
             ),
-        ] else ...[
+        ] else if (_segment == 1) ...[
           if (_albums.isEmpty)
             const SliverFillRemaining(
               child: Center(
@@ -267,6 +305,60 @@ class _SearchScreenState extends State<SearchScreen> {
             )
           else
             AlbumGrid(albums: _albums),
+        ] else ...[
+          if (_artists.isEmpty)
+            const SliverFillRemaining(
+              child: Center(
+                child: Text(
+                  'Исполнители не найдены',
+                  style: TextStyle(color: AppleMusicColors.textSecondary),
+                ),
+              ),
+            )
+          else
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final artist = overrides.applyArtistMetadata(_artists[index]);
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    leading: ArtworkImage(
+                      url: artist.coverUrl(size: 200),
+                      size: 52,
+                      borderRadius: 26,
+                    ),
+                    title: Text(
+                      artist.name,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppleMusicColors.textPrimary,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      CupertinoIcons.chevron_right,
+                      color: AppleMusicColors.textSecondary,
+                      size: 18,
+                    ),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        CupertinoPageRoute<void>(
+                          builder: (_) => ArtistDetailScreen(
+                            artistId: artist.id,
+                            initialName: artist.name,
+                            initialCoverUrl: artist.coverUrl(size: 600),
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+                childCount: _artists.length,
+              ),
+            ),
         ],
         const SliverToBoxAdapter(child: SizedBox(height: 150)),
       ],

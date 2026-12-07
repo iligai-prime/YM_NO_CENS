@@ -1,3 +1,4 @@
+import 'artist.dart';
 import 'track.dart';
 
 /// Represents an album from Yandex Music API.
@@ -6,6 +7,7 @@ class Album {
     required this.id,
     required this.title,
     required this.artists,
+    this.artistRefs = const [],
     this.year,
     this.genre,
     this.coverUri,
@@ -16,6 +18,7 @@ class Album {
   final String id;
   final String title;
   final List<String> artists;
+  final List<ArtistRef> artistRefs;
   final int? year;
   final String? genre;
   final String? coverUri;
@@ -35,6 +38,7 @@ class Album {
     String? id,
     String? title,
     List<String>? artists,
+    List<ArtistRef>? artistRefs,
     int? year,
     String? genre,
     String? coverUri,
@@ -45,6 +49,7 @@ class Album {
       id: id ?? this.id,
       title: title ?? this.title,
       artists: artists ?? this.artists,
+      artistRefs: artistRefs ?? this.artistRefs,
       year: year ?? this.year,
       genre: genre ?? this.genre,
       coverUri: coverUri ?? this.coverUri,
@@ -68,11 +73,18 @@ class Album {
     final id = '$rawId';
 
     final rawArtists = json['artists'] as List<dynamic>? ?? const [];
-    final artists = rawArtists
-        .whereType<Map<String, dynamic>>()
-        .map((a) => (a['name'] as String?)?.trim() ?? '')
-        .where((name) => name.isNotEmpty)
-        .toList(growable: false);
+    final artists = <String>[];
+    final artistRefs = <ArtistRef>[];
+    for (final item in rawArtists) {
+      if (item is Map<String, dynamic>) {
+        final name = (item['name'] as String?)?.trim() ?? '';
+        if (name.isEmpty) continue;
+        artists.add(name);
+        if (item['id'] != null) {
+          artistRefs.add(ArtistRef(id: '${item['id']}', name: name));
+        }
+      }
+    }
 
     final yearRaw = json['year'];
     final year = yearRaw is int ? yearRaw : int.tryParse('$yearRaw');
@@ -88,6 +100,7 @@ class Album {
       id: id,
       title: ((json['title'] as String?) ?? 'Без названия').trim(),
       artists: artists,
+      artistRefs: artistRefs,
       year: year,
       genre: (json['genre'] as String?)?.trim(),
       coverUri: coverUri,

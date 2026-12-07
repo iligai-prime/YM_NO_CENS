@@ -59,10 +59,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final remaining = Duration(
       milliseconds: ((totalSec - currentSec) * 1000).round().clamp(0, totalMs),
     );
-    final isLiked = player.isLiked(track.id);
+    final isLiked = player.isLiked(rawTrack.id);
     final canToggleSource = player.isCurrentTrackOverridden ||
         player.forceYandexForCurrent ||
-        overrides.hasAnyAvailableOverride(track.id);
+        overrides.hasAnyAvailableOverrideForTrack(rawTrack);
 
     return Scaffold(
       backgroundColor: AppleMusicColors.background,

@@ -109,8 +109,9 @@ void main() {
           "tracks": {
             "142977153": {
               "title": "natura",
-              "artists": [{"id": 1, "name": "тёмный принц"}],
-              "coverUri": "t2.genius.com/unsafe/%%/image.png"
+              "artists": [{"id": 23300354, "name": "тёмный принц"}],
+              "coverUri": "t2.genius.com/unsafe/%%/image.png",
+              "__fckCensor": {"insertionIndex": 2}
             }
           },
           "albums": {
@@ -169,5 +170,25 @@ void main() {
     final volumes = service.getAlbumRestoredVolumes('24720439');
     expect(volumes, isNotNull);
     expect(volumes!.first, ['110945082', '142464338']);
+
+    // Multi-ID matching via realId / substitutedId:
+    const substitutedTrack = Track(
+      id: '999999999',
+      realId: '63607797',
+      title: 'Album Copy',
+      artists: ['Artist'],
+      durationMs: 120000,
+    );
+    expect(service.hasAnyAvailableOverrideForTrack(substitutedTrack), isTrue);
+    final resolvedSub = await service.resolveOverrideForTrack(substitutedTrack);
+    expect(resolvedSub.isOverridden, isTrue);
+    expect(resolvedSub.uri.toString(), endsWith('/tracks/63607797'));
+
+    // Automatic artist insertions & catalog metadata search:
+    final insertions = service.getArtistInsertions('23300354');
+    expect(insertions, isNotNull);
+    expect(insertions!.tracks.first.releaseId, '142977153');
+    expect(insertions.tracks.first.index, 2);
+    expect(service.searchCatalogMetadataTrackIds('natura'), ['142977153']);
   });
 }

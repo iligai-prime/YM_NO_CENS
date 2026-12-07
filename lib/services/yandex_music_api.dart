@@ -7,6 +7,7 @@ import 'package:xml/xml.dart';
 
 import '../models/account_info.dart';
 import '../models/album.dart';
+import '../models/artist.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
 import 'web_proxy_helper.dart';
@@ -190,7 +191,8 @@ class YandexMusicApi {
     return ids;
   }
 
-  Future<List<Track>> getLikedTracks(int uid, {int limit = 200}) async {
+  /// Loads ALL liked tracks of the user without any artificial cap.
+  Future<List<Track>> getLikedTracks(int uid) async {
     final result = await _get('/users/$uid/likes/tracks');
     if (result is! Map<String, dynamic>) return [];
     final library = result['library'] as Map<String, dynamic>? ?? const {};
@@ -202,33 +204,49 @@ class YandexMusicApi {
         final id = '${item['id']}';
         final albumId = item['albumId'];
         orderedIds.add(albumId != null ? '$id:$albumId' : id);
-        if (orderedIds.length >= limit) break;
       }
     }
     return getTracksByIds(orderedIds);
   }
 
   /// Batch-fetches track metadata for a list of track IDs (`id` or `id:albumId`)
-  /// in chunks of 50, preserving the requested order.
+  /// in concurrent chunks of 100, preserving the requested order.
   Future<List<Track>> getTracksByIds(List<String> trackIds) async {
     if (trackIds.isEmpty) return [];
 
-    final tracksById = <String, Track>{};
-    const chunkSize = 50;
+    final chunks = <List<String>>[];
+    const chunkSize = 100;
     for (var i = 0; i < trackIds.length; i += chunkSize) {
-      final chunk = trackIds.sublist(
+      chunks.add(
+        trackIds.sublist(
+          i,
+          i + chunkSize > trackIds.length ? trackIds.length : i + chunkSize,
+        ),
+      );
+    }
+
+    final tracksById = <String, Track>{};
+    const concurrency = 4;
+    for (var i = 0; i < chunks.length; i += concurrency) {
+      final slice = chunks.sublist(
         i,
-        i + chunkSize > trackIds.length ? trackIds.length : i + chunkSize,
+        i + concurrency > chunks.length ? chunks.length : i + concurrency,
       );
-      final metaResult = await _postForm(
-        '/tracks',
-        body: {'track-ids': chunk.join(',')},
+      final responses = await Future.wait(
+        slice.map(
+          (chunk) => _postForm(
+            '/tracks',
+            body: {'track-ids': chunk.join(',')},
+          ),
+        ),
       );
-      if (metaResult is List<dynamic>) {
-        for (final raw in metaResult) {
-          if (raw is Map<String, dynamic>) {
-            final track = Track.fromJson(raw);
-            tracksById[track.id] = track;
+      for (final metaResult in responses) {
+        if (metaResult is List<dynamic>) {
+          for (final raw in metaResult) {
+            if (raw is Map<String, dynamic>) {
+              final track = Track.fromJson(raw);
+              tracksById[track.id] = track;
+            }
           }
         }
       }
@@ -304,13 +322,18 @@ class YandexMusicApi {
         .toList(growable: false);
   }
 
-  Future<({List<Track> tracks, List<Album> albums})> searchAll(
+  Future<({List<Track> tracks, List<Album> albums, List<Artist> artists})>
+      searchAll(
     String query, {
     int page = 0,
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
-      return (tracks: const <Track>[], albums: const <Album>[]);
+      return (
+        tracks: const <Track>[],
+        albums: const <Album>[],
+        artists: const <Artist>[],
+      );
     }
     final result = await _get('/search', {
       'text': trimmed,
@@ -319,7 +342,11 @@ class YandexMusicApi {
       'nocorrect': 'false',
     });
     if (result is! Map<String, dynamic>) {
-      return (tracks: const <Track>[], albums: const <Album>[]);
+      return (
+        tracks: const <Track>[],
+        albums: const <Album>[],
+        artists: const <Artist>[],
+      );
     }
 
     final tracksBlock = result['tracks'] as Map<String, dynamic>? ?? const {};
@@ -336,7 +363,14 @@ class YandexMusicApi {
         .map(Album.fromJson)
         .toList(growable: false);
 
-    return (tracks: tracks, albums: albums);
+    final artistsBlock = result['artists'] as Map<String, dynamic>? ?? const {};
+    final artistResults = artistsBlock['results'] as List<dynamic>? ?? const [];
+    final artists = artistResults
+        .whereType<Map<String, dynamic>>()
+        .map(Artist.fromJson)
+        .toList(growable: false);
+
+    return (tracks: tracks, albums: albums, artists: artists);
   }
 
   Future<Set<String>> getLikedAlbumIds(int uid) async {
@@ -376,12 +410,18 @@ class YandexMusicApi {
     }
 
     if (idsToFetch.isEmpty) return albums;
+    final fetched = await getAlbumsByIds(idsToFetch);
+    return [...albums, ...fetched];
+  }
 
+  Future<List<Album>> getAlbumsByIds(List<String> albumIds) async {
+    if (albumIds.isEmpty) return [];
+    final albumsById = <String, Album>{};
     const chunkSize = 50;
-    for (var i = 0; i < idsToFetch.length; i += chunkSize) {
-      final chunk = idsToFetch.sublist(
+    for (var i = 0; i < albumIds.length; i += chunkSize) {
+      final chunk = albumIds.sublist(
         i,
-        i + chunkSize > idsToFetch.length ? idsToFetch.length : i + chunkSize,
+        i + chunkSize > albumIds.length ? albumIds.length : i + chunkSize,
       );
       final metaResult = await _postForm(
         '/albums',
@@ -390,12 +430,72 @@ class YandexMusicApi {
       if (metaResult is List<dynamic>) {
         for (final raw in metaResult) {
           if (raw is Map<String, dynamic>) {
-            albums.add(Album.fromJson(raw));
+            final alb = Album.fromJson(raw);
+            albumsById[alb.id] = alb;
           }
         }
       }
     }
-    return albums;
+    return albumIds
+        .map((id) => albumsById[id])
+        .whereType<Album>()
+        .toList(growable: false);
+  }
+
+  Future<ArtistDetails> getArtistDetails(String artistId) async {
+    final responses = await Future.wait<dynamic>([
+      _get('/artists/$artistId/brief-info'),
+      _get('/artists/$artistId/tracks', {
+        'page': '0',
+        'page-size': '300',
+      }).catchError((_) => null),
+    ]);
+
+    final brief = responses[0];
+    if (brief is! Map<String, dynamic>) {
+      throw YandexApiException('Не удалось загрузить страницу исполнителя.');
+    }
+
+    final artistJson = brief['artist'] as Map<String, dynamic>? ?? brief;
+    final artist = Artist.fromJson(artistJson);
+
+    final tracksResponse = responses[1];
+    List<Track> tracks = const [];
+    if (tracksResponse is Map<String, dynamic> &&
+        tracksResponse['tracks'] is List<dynamic>) {
+      tracks = (tracksResponse['tracks'] as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList();
+    }
+    if (tracks.isEmpty && brief['popularTracks'] is List<dynamic>) {
+      tracks = (brief['popularTracks'] as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .map(Track.fromJson)
+          .toList();
+    }
+
+    final seenAlbumIds = <String>{};
+    final albums = <Album>[];
+    for (final key in const ['albums', 'alsoAlbums']) {
+      final rawList = brief[key];
+      if (rawList is List<dynamic>) {
+        for (final raw in rawList) {
+          if (raw is Map<String, dynamic>) {
+            final album = Album.fromJson(raw);
+            if (seenAlbumIds.add(album.id)) {
+              albums.add(album);
+            }
+          }
+        }
+      }
+    }
+
+    return ArtistDetails(
+      artist: artist,
+      tracks: tracks,
+      albums: albums,
+    );
   }
 
   Future<void> likeAlbum(int uid, String albumId) async {

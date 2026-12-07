@@ -316,8 +316,8 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final resolved = await overrideService.resolveOverride(
-        track.id,
+      final resolved = await overrideService.resolveOverrideForTrack(
+        track,
         forceOriginalYandex: _forceYandexForCurrent,
       );
 

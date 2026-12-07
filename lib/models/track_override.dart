@@ -1,3 +1,5 @@
+import 'artist.dart';
+
 /// Source type for a user-configured track version override.
 enum OverrideSourceType {
   localFile,
@@ -57,7 +59,8 @@ class TrackOverride {
       };
 
   factory TrackOverride.fromJson(Map<String, dynamic> json) {
-    final typeName = json['type'] as String? ?? OverrideSourceType.remoteUrl.name;
+    final typeName =
+        json['type'] as String? ?? OverrideSourceType.remoteUrl.name;
     final type = OverrideSourceType.values.firstWhere(
       (e) => e.name == typeName,
       orElse: () => OverrideSourceType.remoteUrl,
@@ -75,12 +78,13 @@ class TrackOverride {
   }
 }
 
-/// Catalog metadata override for a track (uncensored title, artists, cover, duration).
+/// Catalog or manual metadata override for a track (uncensored title, artists, cover, duration).
 class TrackMetadataOverride {
   const TrackMetadataOverride({
     this.title,
     this.version,
     this.artists,
+    this.artistRefs,
     this.coverUri,
     this.durationMs,
   });
@@ -88,6 +92,7 @@ class TrackMetadataOverride {
   final String? title;
   final String? version;
   final List<String>? artists;
+  final List<ArtistRef>? artistRefs;
   final String? coverUri;
   final int? durationMs;
 
@@ -95,9 +100,32 @@ class TrackMetadataOverride {
     return TrackMetadataOverride(
       title: title ?? other.title,
       version: version ?? other.version,
-      artists: (artists != null && artists!.isNotEmpty) ? artists : other.artists,
+      artists:
+          (artists != null && artists!.isNotEmpty) ? artists : other.artists,
+      artistRefs: (artistRefs != null && artistRefs!.isNotEmpty)
+          ? artistRefs
+          : other.artistRefs,
       coverUri: coverUri ?? other.coverUri,
       durationMs: durationMs ?? other.durationMs,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'version': version,
+        'artists': artists,
+        'coverUri': coverUri,
+        'durationMs': durationMs,
+      };
+
+  factory TrackMetadataOverride.fromJson(Map<String, dynamic> json) {
+    final rawArtists = json['artists'] as List<dynamic>?;
+    return TrackMetadataOverride(
+      title: json['title'] as String?,
+      version: json['version'] as String?,
+      artists: rawArtists?.whereType<String>().toList(growable: false),
+      coverUri: json['coverUri'] as String?,
+      durationMs: json['durationMs'] as int?,
     );
   }
 }
@@ -107,12 +135,47 @@ class AlbumMetadataOverride {
   const AlbumMetadataOverride({
     this.title,
     this.artists,
+    this.artistRefs,
     this.coverUri,
     this.volumes,
   });
 
   final String? title;
   final List<String>? artists;
+  final List<ArtistRef>? artistRefs;
   final String? coverUri;
   final List<List<String>>? volumes;
+}
+
+/// Catalog metadata override for an artist.
+class ArtistMetadataOverride {
+  const ArtistMetadataOverride({
+    this.name,
+    this.coverUri,
+  });
+
+  final String? name;
+  final String? coverUri;
+}
+
+/// Entry specifying a hidden/restored track or album inserted into an artist page.
+class ArtistInsertionEntry {
+  const ArtistInsertionEntry({
+    required this.releaseId,
+    this.index,
+  });
+
+  final String releaseId;
+  final int? index;
+}
+
+/// Tracks and albums to inject into an artist's profile (`artistsInsertions`).
+class ArtistInsertions {
+  const ArtistInsertions({
+    this.tracks = const [],
+    this.albums = const [],
+  });
+
+  final List<ArtistInsertionEntry> tracks;
+  final List<ArtistInsertionEntry> albums;
 }
