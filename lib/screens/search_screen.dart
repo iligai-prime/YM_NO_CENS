@@ -83,10 +83,24 @@ class _SearchScreenState extends State<SearchScreen> {
             .where((id) => !presentIds.contains(id))
             .toList(growable: false);
         if (missingIds.isNotEmpty) {
+          final fetchedById = <String, Track>{};
           try {
             final hiddenFetched = await api.getTracksByIds(missingIds);
-            tracks = [...hiddenFetched, ...tracks];
+            for (final t in hiddenFetched) {
+              fetchedById[t.id] = t;
+            }
           } catch (_) {}
+
+          final injected = <Track>[];
+          for (final id in missingIds) {
+            final found = fetchedById[id] ?? overrides.buildSyntheticTrack(id);
+            if (found != null) {
+              injected.add(found);
+            }
+          }
+          if (injected.isNotEmpty) {
+            tracks = [...injected, ...tracks];
+          }
         }
       }
 

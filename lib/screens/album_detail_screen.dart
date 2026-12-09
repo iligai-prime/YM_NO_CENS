@@ -60,7 +60,25 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       final likedIdsFuture =
           uid != null ? api.getLikedAlbumIds(uid) : Future.value(<String>{});
 
-      var details = await detailsFuture;
+      AlbumDetails details;
+      try {
+        details = await detailsFuture;
+      } catch (e) {
+        final albumMeta = overrides.getAlbumMetadataOverride(widget.albumId);
+        if (albumMeta == null) rethrow;
+        details = AlbumDetails(
+          album: Album(
+            id: widget.albumId,
+            title: albumMeta.title ?? 'Альбом ${widget.albumId}',
+            artists: albumMeta.artists ?? const [],
+            artistRefs: albumMeta.artistRefs ?? const [],
+            coverUri: albumMeta.coverUri,
+            trackCount:
+                albumMeta.volumes?.fold<int>(0, (s, d) => s + d.length) ?? 0,
+          ),
+          volumes: const [],
+        );
+      }
       final likedIds = await likedIdsFuture;
 
       final restoredVolumes =
@@ -96,17 +114,19 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           for (final id in discIds) {
             final found = byId[id];
             if (found != null) {
-              discTracks.add(found);
+              discTracks.add(overrides.applyTrackMetadata(found));
             } else {
               discTracks.add(
-                Track(
-                  id: id,
-                  albumId: details.album.id,
-                  title: 'Трек $id',
-                  artists: details.album.artists,
-                  albumTitle: details.album.title,
-                  coverUri: details.album.coverUri,
-                  durationMs: 0,
+                overrides.applyTrackMetadata(
+                  Track(
+                    id: id,
+                    albumId: details.album.id,
+                    title: 'Трек $id',
+                    artists: details.album.artists,
+                    albumTitle: details.album.title,
+                    coverUri: details.album.coverUri,
+                    durationMs: 0,
+                  ),
                 ),
               );
             }

@@ -213,15 +213,19 @@ class YandexMusicApi {
   /// Batch-fetches track metadata for a list of track IDs (`id` or `id:albumId`)
   /// in concurrent chunks of 100, preserving the requested order.
   Future<List<Track>> getTracksByIds(List<String> trackIds) async {
-    if (trackIds.isEmpty) return [];
+    final validIds = trackIds
+        .map((id) => id.trim())
+        .where((id) => RegExp(r'^\d+(:\d+)?$').hasMatch(id))
+        .toList(growable: false);
+    if (validIds.isEmpty) return [];
 
     final chunks = <List<String>>[];
     const chunkSize = 100;
-    for (var i = 0; i < trackIds.length; i += chunkSize) {
+    for (var i = 0; i < validIds.length; i += chunkSize) {
       chunks.add(
-        trackIds.sublist(
+        validIds.sublist(
           i,
-          i + chunkSize > trackIds.length ? trackIds.length : i + chunkSize,
+          i + chunkSize > validIds.length ? validIds.length : i + chunkSize,
         ),
       );
     }
@@ -234,12 +238,16 @@ class YandexMusicApi {
         i + concurrency > chunks.length ? chunks.length : i + concurrency,
       );
       final responses = await Future.wait(
-        slice.map(
-          (chunk) => _postForm(
-            '/tracks',
-            body: {'track-ids': chunk.join(',')},
-          ),
-        ),
+        slice.map((chunk) async {
+          try {
+            return await _postForm(
+              '/tracks',
+              body: {'track-ids': chunk.join(',')},
+            );
+          } catch (_) {
+            return null;
+          }
+        }),
       );
       for (final metaResult in responses) {
         if (metaResult is List<dynamic>) {

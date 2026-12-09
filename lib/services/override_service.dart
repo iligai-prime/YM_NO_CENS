@@ -299,6 +299,28 @@ class OverrideService extends ChangeNotifier {
     return _albumMetadataOverrides[albumId]?.volumes;
   }
 
+  AlbumMetadataOverride? getAlbumMetadataOverride(String albumId) {
+    if (!_masterEnabled || !_remoteCatalogEnabled) return null;
+    return _albumMetadataOverrides[albumId];
+  }
+
+  /// Builds a standalone [Track] from catalog/manual metadata when Yandex API
+  /// does not return the track (e.g. completely removed tracks).
+  Track? buildSyntheticTrack(String trackId) {
+    if (!_masterEnabled) return null;
+    const sentinel = '__betka_missing__';
+    final built = applyTrackMetadata(
+      Track(
+        id: trackId,
+        title: sentinel,
+        artists: const [],
+        durationMs: 0,
+      ),
+    );
+    if (built.title == sentinel || built.title.isEmpty) return null;
+    return built;
+  }
+
   ArtistInsertions? getArtistInsertions(String artistId) {
     if (!_masterEnabled || !_remoteCatalogEnabled) return null;
     return _artistInsertions[artistId];

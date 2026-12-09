@@ -48,7 +48,12 @@ class _CatalogBrowserScreenState extends State<CatalogBrowserScreen> {
       final overrides = context.read<OverrideService>();
       final ids = overrides.allCatalogTrackIds;
 
-      final fetched = await api.getTracksByIds(ids);
+      List<Track> fetched = const [];
+      try {
+        fetched = await api.getTracksByIds(ids);
+      } catch (_) {
+        // Fall back to metadata stored in the override catalog.
+      }
       final byId = {for (final t in fetched) t.id: t};
 
       final complete = <Track>[];
@@ -57,16 +62,9 @@ class _CatalogBrowserScreenState extends State<CatalogBrowserScreen> {
         if (found != null) {
           complete.add(overrides.applyTrackMetadata(found));
         } else {
-          final placeholder = overrides.applyTrackMetadata(
-            Track(
-              id: id,
-              title: 'Трек $id',
-              artists: const [],
-              durationMs: 0,
-            ),
-          );
-          if (placeholder.title != 'Трек $id') {
-            complete.add(placeholder);
+          final synthetic = overrides.buildSyntheticTrack(id);
+          if (synthetic != null) {
+            complete.add(synthetic);
           }
         }
       }
